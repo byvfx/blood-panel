@@ -1,32 +1,38 @@
 # Use the tools in earnest
 
-How to run these tools every day, in git hooks, CI and coding agents, and what they can't do.
+So you've tried a tool or two and want them to earn their keep. This page covers git hooks, CI and coding agents, and is
+honest about where each tool falls short.
 
 ## How far to trust them
 
-Use them as an extra pair of eyes, not as the only guard on anything important.
+Treat them as an extra pair of eyes. Don't make them the only guard on anything you'd hate to lose.
 
 - **Blood is early pre-alpha.** Its authors warn that it accepts some unsafe programs and that its cryptography isn't
-  audited. These tools use no cryptography and no network, but a compiler bug could still make one crash or miss something.
-- **They have been tested only on Windows 11** with Blood 0.0.26 and git 2.43. The tools aren't meant to need Windows,
-  but nobody has tried Linux or macOS, and some of the tests run only on Windows.
-- **A clean result means "found nothing", not "nothing is there".** [What each tool can't do](#what-each-tool-cant-do) says why.
-- **They don't write to what they check.** The test suite proves this for the four repo checkers by comparing every file
-  before and after, `.git` included. `mutant` is the one to think about, because it [runs your tests](#mutant).
+  audited. These tools use no cryptography and no network, but a compiler bug could still make one crash or miss
+  something.
+- **I've only tested them on Windows 11**, with Blood 0.0.26 and git 2.43. Nothing in them should need Windows, but I
+  haven't tried Linux or macOS, and some of the tests run only on Windows.
+- **A clean result means "found nothing", not "nothing is there".** [What each tool can't do](#what-each-tool-cant-do)
+  says why.
+- **They leave your files alone.** For the four repo checkers you don't have to take my word for it: the test suite
+  compares every file before and after, `.git` included. `mutant` still deserves some thought, because it
+  [runs your tests](#mutant).
 
 ## Build once, then copy
 
-Don't compile the tools in every repo that uses them. Build them once, and hand out the programs:
+There's no need to compile the tools in every repo that uses them. Build them once and pass the programs around:
 
 ```powershell
 git checkout <a commit you have looked at>
 pwsh tools/check.ps1
 ```
 
-`dist` then holds the six programs and a `SHA256SUMS.txt`. Put the folder somewhere on `PATH`.
+You'll find the six programs in `dist`, along with a `SHA256SUMS.txt`. Put that folder on your `PATH` and you're set,
+with a few things to know:
 
-- **On another computer** they need the [Microsoft Visual C++ Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist)
-  for x64, which most Windows computers already have. The repo checkers also need git.
+- **On another computer** they need the [Microsoft Visual C++
+  Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for x64, which most Windows
+  computers already have. The repo checkers also need git.
 - **Older processors:** Blood builds for processors with AVX2, and the programs won't start without it. For others, set
   `$env:BLOOD_CPU = "x86-64"` before you build.
 - **They aren't signed,** so Windows may warn about copies downloaded from the internet.
@@ -41,31 +47,31 @@ pwsh tools/check.ps1
 exec strays --allow "tests/*.exr" --max-mb 10
 ```
 
-Then turn it on. Git doesn't share this setting, so everyone who clones the repo runs it once:
+Then turn it on. Git won't share this setting for you, so everyone who clones the repo has to run it once:
 
 ```powershell
 git config core.hooksPath .githooks
 ```
 
-It checks what is about to be committed, also with `git commit -a`, but it always looks at the whole repo. Clean up or
-`--allow` what is there already, or every commit will stop. `git commit --no-verify` skips the hook, so use CI as well for
-anything you want to be sure of.
+It checks what you're about to commit, and that includes `git commit -a`. It does look at the whole repo every time, so
+clean up or `--allow` whatever is already there first. Otherwise it will stop every single commit, and you'll soon hate
+it. Anyone can skip the hook with `git commit --no-verify`, so back it up with CI for anything that really matters.
 
 ## In CI
 
-Give each tool its own step. PowerShell carries on after a program fails, and a step's result comes from its last program,
-so two tools in one step can hide a failure.
+Give each tool its own step. It looks fussy, but PowerShell carries on after a program fails and only the last program
+decides the step's result. Put two tools in one step and the second can hide what the first one found.
 
 ```yaml
 - run: strays --max-mb 10
 - run: docdrift
 ```
 
-- **`strays` and `docdrift`** can decide whether a build passes.
-- **`branchsweep`** fits a person's own clone better, because worktrees and stashes exist only there. In CI it needs the full
-  history: `fetch-depth: 0` with `actions/checkout`.
-- **`mutant`** shouldn't decide. Some changes make no difference to what the code does, and those always survive. Run it
-  every night, or on the files a branch changed:
+- **`strays` and `docdrift`** are safe to let decide whether a build passes.
+- **`branchsweep`** is happier in your own clone, because that's where worktrees and stashes live. In CI it needs the
+  full history: `fetch-depth: 0` with `actions/checkout`.
+- **`mutant`** shouldn't get a vote. Some changes make no difference to what the code does, so no test could ever catch
+  them. Run it overnight, or just on the files a branch changed:
 
 ```powershell
 $only = git diff --name-only --diff-filter=d origin/main... -- "*.py" | ForEach-Object { "--only"; $_ }
@@ -76,8 +82,8 @@ This repo's own [workflow](../.github/workflows/check.yml) shows how to install 
 
 ## With a coding agent
 
-The output is made for programs, so an agent can use it without help. Something like this in your `AGENTS.md` or
-`CLAUDE.md` is enough:
+Agents were on my mind from the start, which is why everything prints JSON. A few lines in your `AGENTS.md` or
+`CLAUDE.md` are all it takes:
 
 ```text
 Before you commit, run `strays` and `docdrift`. Exit code 0 is clean, 1 means findings, 2 means it could not check.
@@ -85,8 +91,9 @@ Fix what they report. If a finding is wrong, say so instead of hiding it with --
 Never run the commands that `branchsweep` suggests without asking me.
 ```
 
-For EXR files, start with `exrpeek --summary` on a folder. Frames whose headers match count as one group, so an odd frame
-shows up as a second group, and `unhealthy_files` lists broken ones. Then run `exrpeek` on the files that stand out.
+For EXR files, start with `exrpeek --summary` on a folder. Frames whose headers match count as one group, so an odd
+frame shows up as a second group, and `unhealthy_files` lists broken ones. Then run `exrpeek` on the files that stand
+out.
 
 ## Read the output
 
@@ -99,7 +106,7 @@ Every repo checker prints one object:
 | `clean` | `true` when `findings` is empty |
 | `findings` | Each has a `code`, a `path` and a `message`. Some also have a `line` or a `command` |
 
-Go by `code`, which stays the same, and not by `message`, which may be reworded.
+If you're writing a script, go by `code`. That stays the same, while I may reword a `message` at any time.
 
 | Tool | Codes |
 |---|---|
@@ -121,52 +128,55 @@ Go by `code`, which stays the same, and not by `message`, which may be reworded.
 
 ### strays
 
-It goes by names and sizes and never looks inside a file, so it can't find a password in ordinary code. Use a secret scanner
-for that. If a secret was ever committed, removing the file isn't enough: change the secret.
+It goes by names and sizes and never looks inside a file, so a password sitting in ordinary code gets right past it. Use
+a real secret scanner for that. And if a secret was ever committed, deleting the file won't save you: change the secret.
 
 In a partial clone git may not know all sizes, and `size_unknown` counts those files.
 
 ### docdrift
 
-It doesn't check web links or `#section` links. It checks a command's flags only if you name the command with `--command`,
-because it has to run it to read its help.
+It doesn't check web links or `#section` links. It checks a command's flags only if you name the command with
+`--command`, because it has to run it to read its help.
 
 ### branchsweep
 
-It goes by what git knows locally, so run `git fetch --prune` first. It never runs the commands it suggests. Read each one
-before you do.
+It only knows what your local git knows, so run `git fetch --prune` first. It never runs the commands it suggests. That
+part is yours, so read each one before you do.
 
 - Only fully merged branches get a delete command, and never `main`, `master`, `develop` or a remote's default branch. A
   branch that was squash-merged doesn't count as merged, because its own commits aren't in the base.
-- `git worktree remove` deletes ignored files such as `.env` without asking. A worktree that holds any, apart from caches,
-  gets a warning and no command.
+- Here's one that surprised me: `git worktree remove` deletes ignored files such as `.env` without asking. If a worktree
+  holds any, apart from caches, you get a warning instead of a command.
 
 ### mutant
 
-It works in temporary copies outside the repo and compares checksums to prove that the repo didn't change. But it runs your
-tests many times, several at once, with your permissions:
+It works in temporary copies outside the repo and compares checksums to prove that the repo didn't change. But it runs
+your tests many times, several at once, with your permissions:
 
 - **Tests that touch something real will really touch it.** Don't use it with tests that reach a shared database, a paid
   service or fixed folders on your computer.
-- The copies have no `.git` folder and none of the files git ignores, such as `.env` or `node_modules`. The tests must pass
-  without them.
+- The copies have no `.git` folder and none of the files git ignores, such as `.env` or `node_modules`. The tests must
+  pass without them.
 - Commands run without a shell. For a script, use `cmd /c`.
-- It tries at most 40 changes unless you raise `--limit`, and takes about as long as that many test runs, divided by `--jobs`.
+- It tries at most 40 changes unless you raise `--limit`, and takes about as long as that many test runs, divided by
+  `--jobs`.
 
 ### exrpeek
 
-It reads the header and chunk tables, never pixels, so large files are as quick as small ones. `complete` means the pixel
-data is there, not that it can be decoded. Folders aren't searched recursively, and `--summary` ignores data windows,
-timecodes and custom attributes when it groups files.
+It reads the header and chunk tables, never pixels, so large files are as quick as small ones. `complete` means the
+pixel data is there, not that it can be decoded. Folders aren't searched recursively, and `--summary` ignores data
+windows, timecodes and custom attributes when it groups files.
 
 ### framegaps
 
-It goes by file names alone. It can't know about frames missing before the first or after the last one, so compare `first`
-and `last` with the shot's range. An empty file counts as a frame. `exrpeek` finds those.
+It goes by file names alone. If a render stopped early, it can't tell, because it doesn't know where the shot should
+end. So compare `first` and `last` with the shot's range. An empty file also counts as a frame, but `exrpeek` will catch
+those.
 
 ## Move to a newer Blood
 
-Blood releases break code. `workspace.blood` names the version this repo is for, so stay on it until you have a reason to move:
+New Blood releases break old code, and lately there's been one almost every day. `workspace.blood` names the version
+this repo is for. Stay on it until you have a reason to move, and then:
 
 1. Read the `UPGRADE.md` of the new [release](https://github.com/anomalyco/blood/releases).
 2. Change the version in `workspace.blood`, and the version and checksum in `.github/workflows/check.yml`.

@@ -112,23 +112,23 @@ def home(specimens):
     order = "".join(f'<tr><td><a href="tools.html#{n}">{n}</a></td><td>{test}</td></tr>' for n, _, _, test, *_ in TOOLS)
     return page("index.html", "blood-panel: blood work for your repo", "Six small command-line tools written in Blood. Four check any git repo for clutter and gaps, two check VFX image sequences.", f'''
 <main><section class="band hero"><div><h1>Blood work for your repo</h1>
-<p>Six small command-line tools that tell you what is wrong. Like any blood test, they only report: the treatment is up to you.</p></div>
+<p>Six small command-line tools that tell you what's wrong with it. Like any blood test, they stop there. The treatment is up to you.</p></div>
 <ul class="rack">{tubes}</ul></section>
 <section class="band lab"><div class="sheet"><dl><div><dt>Patient</dt><dd>A repo and a shot, made ill on purpose</dd></div><div><dt>Normal range</dt><dd>0 findings</dd></div><div><dt>Lab</dt><dd>The real programs, run on both</dd></div></dl>
 <div id="reports" aria-live="polite">{reports}</div></div></section>
 <section class="band split" id="mutant-toy"><div><h2>Why break code on purpose?</h2>
-<p>Tests that pass prove little if they would also pass on broken code. <code>mutant</code> finds out: it breaks one thing at a time and runs your tests again.</p>
-<p>Try it. Click a highlighted part of this function to break it, and watch the tests.</p><p id="verdict" aria-live="polite"></p></div>
+<p>All your tests pass. Great! But would they still pass if the code were wrong? <code>mutant</code> finds out by breaking one thing at a time and running your tests again.</p>
+<p>Have a go. Click a highlighted part of this function to break it, and watch the tests.</p><p id="verdict" aria-live="polite"></p></div>
 <div class="toy"><pre id="toy-code"></pre><ul id="toy-tests"></ul><button type="button" class="btn" id="toy-add">Add the missing test</button></div></section>
-<section class="band red split"><div><h2>Get tested</h2><p>You need 64-bit Windows, git, <a href="https://github.com/anomalyco/blood/blob/v0.0.26/docs/windows-bootstrap.md#install-it">Blood 0.0.26</a>, LLVM and Visual Studio's C++ tools. The <a href="{GITHUB}#quick-start">README</a> has the details.</p></div>
+<section class="band red split"><div><h2>Get tested</h2><p>You need 64-bit Windows, git, <a href="https://github.com/anomalyco/blood/blob/v0.0.26/docs/windows-bootstrap.md#install-it">Blood 0.0.26</a>, LLVM and Visual Studio's C++ tools. The <a href="{GITHUB}#quick-start">README</a> walks you through it.</p></div>
 <pre><code>git clone {GITHUB}.git
 cd blood-panel
 blood build strays.main -o strays.exe
 .\\strays.exe C:\\path\\to\\your\\repo</code></pre></section>
-<section class="band split"><div><h2>Bedside manner</h2><ul class="plain"><li><b>Look, don't touch.</b> No tool edits or deletes anything in what it checks. For the four repo checkers, the tests prove it by comparing every file before and after.</li>
+<section class="band split"><div><h2>Bedside manner</h2><ul class="plain"><li><b>Look, don't touch.</b> Nothing you check gets edited or deleted. For the four repo checkers, my tests prove it by comparing every file before and after.</li>
 <li><b>Made for machines.</b> One line of JSON, and an exit code: 0 clean, 1 findings, 2 could not check.</li>
-<li><b>Works offline.</b> No tool uses the network, or lets git download anything.</li>
-<li><b>Second opinion advised.</b> Blood is very young. <a href="production.html#how-far-to-trust-them">Read how far to trust it</a> first.</li></ul></div>
+<li><b>Works offline.</b> No tool touches the network or lets git download anything.</li>
+<li><b>Second opinion advised.</b> Blood is very young, and so are these. <a href="production.html#how-far-to-trust-them">Read how far to trust it</a> first.</li></ul></div>
 <div class="scroll"><table><caption>The full panel</caption><tbody>{order}</tbody></table></div></section></main>''', script=True)
 
 
@@ -136,12 +136,12 @@ def tools_page(specimens):
     parts = "".join(f'''<section class="tool" id="{n}">{tube(cap, fill)}<div>{report_html(n, about, specimens[n])}
 <h3>Order this test</h3><pre><code>{e(run)}</code></pre><details><summary>All options</summary><pre><code>{e(specimens[n]["help"])}</code></pre></details></div></section>''' for n, cap, fill, _, about, run in TOOLS)
     jump = "".join(f'<a href="#{n}">{n}</a>' for n, *_ in TOOLS)
-    return page("tools.html", "The panel · blood-panel", "What each of the six tools finds, with real output and every option.", f'<div class="band doc"><nav class="toc" aria-label="Tools">{jump}</nav><main><h1>The panel</h1><p>What each tool found in the same planted samples. The results are real: a script runs the programs and saves what they print.</p>{parts}</main></div>')
+    return page("tools.html", "The panel · blood-panel", "What each of the six tools finds, with real output and every option.", f'<div class="band doc"><nav class="toc" aria-label="Tools">{jump}</nav><main><h1>The panel</h1><p>I planted some trouble in a repo and a shot folder, then sent in all six tools. This is what they really said: a script runs the programs and saves what they print.</p>{parts}</main></div>')
 
 
 def notes_text():
     ideas = (REPO / "IDEAS.md").read_text(encoding="utf-8")
-    learned = re.search(r"^## What we've learned so far\n(.*?)(?=^## )", ideas, re.S | re.M)[1]
+    learned = re.search(r"^## What I've learned so far\n(.*?)(?=^## )", ideas, re.S | re.M)[1]
     return f"# Lab notes\n\n{learned.strip()}\n\n## What could come next\n\nThe [project ideas](https://github.com/byvfx/blood-panel/blob/main/IDEAS.md) are in the repo.\n".replace("From `framegaps`", "## The language\n\nFrom `framegaps`").replace("From the repo checkers,", "## Testing\n\nFrom the repo checkers,").replace("From the review of", "## Git and Python surprises\n\nFrom the review of")
 
 
@@ -168,8 +168,8 @@ def main():
         "index.html": home(specimens), "tools.html": tools_page(specimens),
         "production.html": doc_page("production.html", "docs/production.md", read("docs/production.md"), "The tools in git hooks, CI and coding agents, and what each one can't do."),
         "learn-blood.html": doc_page("learn-blood.html", "docs/learn-blood.md", read("docs/learn-blood.md"), "A tour of small, real programs for people new to the Blood language."),
-        "model-test.html": doc_page("model-test.html", "docs/model-test.md", read("docs/model-test.md"), "Four Claude models each wrote the same program in Blood from the docs alone. How they did, and what we learned."),
-        "notes.html": doc_page("notes.html", "NOTES.md", notes_text(), "What we learned about Blood, git and Python while making the tools."),
+        "model-test.html": doc_page("model-test.html", "docs/model-test.md", read("docs/model-test.md"), "Four Claude models each wrote the same program in Blood from the docs alone. How they did, and what I learned."),
+        "notes.html": doc_page("notes.html", "NOTES.md", notes_text(), "What I learned about Blood, git and Python while making the tools."),
     }
     for name, text in pages.items(): (out / name).write_text(text, encoding="utf-8", newline="\n")
     check_links(out)

@@ -1,7 +1,8 @@
 # Learn Blood from this repo
 
-For people who know another language and want to see Blood in small, real programs. It covers what we used, not the whole
-language. Everything here is for Blood 0.0.26.
+The best way I know to pick up a language is to read small programs that do something useful, then break them. If you
+already know another language, this page will get you there. It covers the parts of Blood I've used, not all of it, and
+it's all about Blood 0.0.26.
 
 ## Set up
 
@@ -12,9 +13,10 @@ blood check
 blood test --engine native framegaps/main_tests.blood
 ```
 
-`blood check` finds type and ownership errors without building anything. The second command runs one file of tests.
+`blood check` finds type and ownership errors without building anything, and you'll be running it a lot. The second
+command runs one file of tests.
 
-The compiler comes with its own manual, which always matches your version:
+The compiler comes with its own manual, and it's a good one. It always matches the version you have:
 
 ```powershell
 blood guide            # the language
@@ -23,17 +25,18 @@ blood guide traps      # what trips people up
 blood guide list       # all topics
 ```
 
-Coding agents don't know Blood from their training yet. Have yours read `blood guide` first, and run `blood check` after
-every edit. The compiler's messages usually say how to fix the problem. We [tried this with four models](model-test.md), and
-all four wrote a working program.
+Working with a coding agent? It hasn't seen Blood in its training yet, so have it read `blood guide` first and run
+`blood check` after every edit. The compiler's messages usually say how to fix the problem. I
+[tried this with four models](model-test.md), and all four wrote a working program.
 
 ## Read in this order
 
 1. [`framegaps/sequences.blood`](../framegaps/sequences.blood): plain functions, structs, loops and `Option`.
 2. [`framegaps/main.blood`](../framegaps/main.blood): a command line, files, errors and JSON.
-3. [`strays`](../strays/main.blood) and [`upkeep/git.blood`](../upkeep/git.blood): running another program, and faking it in tests.
+3. [`strays`](../strays/main.blood) and [`upkeep/git.blood`](../upkeep/git.blood): running another program, and faking
+   it in tests.
 4. [`exr/parse.blood`](../exr/parse.blood): reading a binary format from files that may be damaged.
-5. [`mutant/runner.blood`](../mutant/runner.blood): work in parallel.
+5. [`mutant/runner.blood`](../mutant/runner.blood): work in parallel. Save this one for last.
 
 ## Five ideas that make Blood different
 
@@ -45,10 +48,10 @@ pub fn top_folder(folder: str) -> str needs { Git } fails { GitFailed } {
 }
 ```
 
-If it tried to read a file, `blood check` would refuse it.
+If somebody sneaks in a line that reads a file, `blood check` refuses it.
 
-**2. Tests can replace anything a function needs.** `provide` swaps the real thing for a fake, with no mocking library. This
-is from the tests of `framegaps`, where the files exist only in memory:
+**2. Tests can replace anything a function needs.** `provide` swaps the real thing for a fake, with no mocking library.
+This is from the tests of `framegaps`, where the files exist only in memory:
 
 ```rust
 provide { std.sys.MemFs, std.sys.Stdio.Capture } {
@@ -58,23 +61,24 @@ provide { std.sys.MemFs, std.sys.Stdio.Capture } {
 }
 ```
 
-`Git` is a service of our own. [`upkeep/git.blood`](../upkeep/git.blood) declares it, and `CannedGit` in
-[`mutant/mutant_tests.blood`](../mutant/mutant_tests.blood) is a fake one.
+This became my favourite part. I made git a service too: [`upkeep/git.blood`](../upkeep/git.blood) declares it, and
+`CannedGit` in [`mutant/mutant_tests.blood`](../mutant/mutant_tests.blood) is a fake one with canned answers.
 
-**3. Failures are in the signature.** `fails { GitFailed }` lists what can go wrong. `?` passes a failure on, `??` gives a
-fallback, and `catch` handles it. A failure you forget doesn't compile.
+**3. Failures are in the signature.** `fails { GitFailed }` lists what can go wrong. `?` passes a failure on, `??` gives
+a fallback, and `catch` handles it. Forget one and your code doesn't compile.
 
-**4. A package has a list of permissions.** `caps` in [`strays/package.blood`](../strays/package.blood) allows running
-programs, reading environment variables and printing. `strays` can't open a file or a network connection by itself.
+**4. A package has a list of permissions,** a bit like an app on your phone. `caps` in
+[`strays/package.blood`](../strays/package.blood) allows running programs, reading environment variables and printing.
+`strays` can't open a file or a network connection by itself.
 
-**5. Tests can make up their own input.** A test with a `random` parameter runs many times and shrinks a failure to a small
-example. See "dropping any inner frame leaves exactly one gap" in
+**5. Tests can make up their own input.** A test with a `random` parameter runs many times and shrinks a failure to a
+small example. See "dropping any inner frame leaves exactly one gap" in
 [`framegaps/main_tests.blood`](../framegaps/main_tests.blood).
 
 ## Make your first change
 
-Teach `strays` to report the `.blend1` backups that Blender leaves behind. Start with the test. Add this at the end of
-`strays/strays_tests.blood`:
+Blender leaves `.blend1` backups all over the place, and `strays` doesn't know about them yet. Time to teach it. Start
+with the test, at the end of `strays/strays_tests.blood`:
 
 ```rust
 test "reports Blender backups" {
@@ -83,16 +87,18 @@ test "reports Blender backups" {
 }
 ```
 
-Run it, and see it fail:
+Run it and watch it fail:
 
 ```powershell
 blood test --engine native strays/strays_tests.blood
 ```
 
-Then add `"*.blend1"` to the `BACKUPS` list in `strays/rules.blood`, and run it again. Before you commit, run
-`pwsh tools/check.ps1`.
+Now add `"*.blend1"` to the `BACKUPS` list in `strays/rules.blood` and run it again. It passes, and you've changed a
+Blood program. Before you commit, run `pwsh tools/check.ps1`.
 
-## Traps we hit
+## Traps I hit
+
+I walked into every one of these.
 
 | What happens | What to do |
 |---|---|
@@ -104,13 +110,15 @@ Then add `"*.blend1"` to the `BACKUPS` list in `strays/rules.blood`, and run it 
 | `std.path.is_abs` says no to `C:\work` | It knows only Unix paths. Use `std.path.is_abs_in(std.path.host_flavor(), p)` |
 | A program that times out raises an error | On Windows you get an `IoError` of kind `.TimedOut`. `timed_out` isn't set |
 | Tests pass in memory but the program fails on Windows | In-memory files use Unix paths. Test paths on a real temporary folder too |
-| `std.sys.Fs.list` leaves out a file on Windows | It skips names with broken Unicode (half a surrogate pair) without an error. `list_lossless` should report them, but doesn't on Windows. Only calling Windows directly does. Such names are rare, but `exrpeek` and `framegaps` miss them too |
+| `std.sys.Fs.list` leaves out a file on Windows | It skips names with broken Unicode (half a surrogate pair) without an error. `list_lossless` should report them, but on Windows it doesn't ([known bug](https://github.com/anomalyco/blood/issues/3469)). For now, only calling Windows directly does. Such names are rare, but `exrpeek` and `framegaps` miss them too |
 | A `.cmd` or `.bat` file won't start | Run it through `cmd /c` |
 | A tool waits forever when started without input | It is reading standard input. Check `std.sys.Stdio.is_tty(0)` first |
 
 ## Is it worth using?
 
-After two days and six tools: the compiler and its error messages are better than its age suggests, tests are easy to write
-because everything outside can be faked, and we hit no compiler bugs. Against that, releases break code, Windows support is
-experimental, and there are few examples to copy from. It is a good choice for small tools you can rebuild, and too early
-for anything you can't. [IDEAS.md](../IDEAS.md) has more notes.
+For small tools, yes. After two days and six tools, the compiler and its error messages had won me over. Tests are a
+pleasure to write when everything outside can be faked. The only bug I ran into was in the standard library, not the
+compiler, and that's impressive for something this young.
+
+But releases break code, Windows support is experimental, and there's little out there to copy from. So use it for
+things you could rebuild, and hold off on anything you couldn't. [IDEAS.md](../IDEAS.md) has more notes.

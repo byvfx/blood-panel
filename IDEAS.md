@@ -30,8 +30,8 @@ Reports layers, windows, compression, attributes and missing pixel data as JSON 
 
 ### 5. `rbd-toy`: small rigid-body solver in the browser (M to L)
 Boxes and spheres, compiled to WebAssembly and drawn on a canvas.
-- **Tests Blood on:** numeric speed and WebAssembly size. Properties to test: momentum is conserved, stacks come to rest,
-  and the same seed gives the same result.
+- **Tests Blood on:** numeric speed and WebAssembly size. Properties to test: momentum is conserved, stacks come to
+  rest, and the same seed gives the same result.
 - **Compare with:** the same scene in an established solver.
 
 ### 6. `safe-ingest`: delivery renamer (M)
@@ -75,26 +75,29 @@ Open a PNG sequence, scrub, play, and compare two versions.
 - **Tests Blood on:** the GPU-drawn `ui` package and steady playback.
 - **Risk:** Blood's Windows desktop UI tests have not been rerun since a major compiler rewrite.
 
-## What we've learned so far
+## What I've learned so far
 
 From `framegaps` and `exrpeek`, 2026-12-28, on Windows with Blood 0.0.26:
 
 - `framegaps` compiled and passed its tests on the first try, written only from the docs.
-- Compiler errors point at the exact spot and usually give the fix. Lint found two tests that could pass without checking anything.
+- Compiler errors point at the exact spot and usually give the fix. Lint found two tests that could pass without
+  checking anything.
 - The full native test run takes about 7 seconds, and `exrpeek.exe` is under 1 MB.
 - Tests that use in-memory files need native builds, so on Windows they need LLVM installed.
-- We hit no compiler bugs.
+- I hit no compiler bugs, which is impressive for something this young.
 
 From the repo checkers, 2026-12-29:
 
-- Swapping git, the file system and other programs for fakes in tests is easy, because each is a service.
+- Swapping git, the file system and other programs for fakes in tests is easy, because each is a service. I'd miss this
+  in other languages.
 - `std.path.is_abs` knows only Unix paths, even on Windows. Use `std.path.is_abs_in` with `std.path.host_flavor()`.
 - A command that times out on Windows raises an `IoError` of kind `.TimedOut` instead of setting `timed_out`.
-- In-memory files use Unix paths, so they missed both of these. Tests on real folders found them.
+- In-memory files use Unix paths, so my tests happily passed while both of these were broken. Tests on real folders
+  found them.
 
 From the review of the repo checkers, about git and Python:
 
-- `git worktree remove` deletes ignored files without asking.
+- `git worktree remove` deletes ignored files without asking. There goes your `.env`.
 - `GIT_DIR` overrides `git -C`, so a tool started from a git hook can end up in another repo.
 - In a partial clone, asking for a file's size downloads it. `GIT_NO_LAZY_FETCH` did nothing in git 2.43, but
   `GIT_ALLOW_PROTOCOL=none` makes git fail instead.
