@@ -1,34 +1,57 @@
 namespace framegaps
 
+priv fn split(name: str) -> str { if frame_of(name) is .Some(f) { "${f.sequence} ${f.number}" } else { "none" } }
+
 test "reads the frame number" {
-    assert frame_of("beauty.1001.exr") == .Some(1001)
-    assert frame_of("beauty.0007.exr") == .Some(7)
-    assert frame_of("notes.txt") == .None
-    assert frame_of("beauty.final.exr") == .None
+    assert split("beauty.1001.exr") == "beauty.#.exr 1001"
+    assert split("a/b.c/beauty_0007.exr") == "a/b.c/beauty_#.exr 7"
+    assert split("shot_v002.1001.exr") == "shot_v002.#.exr 1001"
+    for name in ["notes.txt", "beauty.final.exr", "shot_v002.exr", "1001.exr", "beauty.1001", ".1001", "", "."] { assert split(name) == "none" }
+    // One more than fits.
+    assert split("a.18446744073709551616.exr") == "none"
 }
 
-test "reports single frames and ranges" {
-    let frames = frames_in("a.1001.exr\na.1003.exr\na.1007.exr\n")
-    assert report(frames) == "missing 1002\nmissing 1004-1006\n"
+test "reports single frames and ranges, for each sequence" {
+    let names: Vec<str> = ["b.1003.exr", "a.1.png", "b.1001.exr", "b.1007.exr", " a.2.png\r", "readme.md", "b.1003.exr"]
+    let json = report_json(sequences(names))
+    let a = "{\"name\":\"a.#.png\",\"first\":1,\"last\":2,\"frames\":2,\"missing\":[]}"
+    let b = "{\"name\":\"b.#.exr\",\"first\":1001,\"last\":1007,\"frames\":3,\"missing\":[{\"first\":1002,\"last\":1002},{\"first\":1004,\"last\":1006}]}"
+    assert json == "{\"schema\":\"framegaps/1\",\"clean\":false,\"sequences\":[$a,$b]}\n"
+    assert report_json(sequences(["a.1.png", "a.2.png"])).contains("\"clean\":true")
 }
 
-test "order and duplicates do not matter" {
-    assert gaps([1003, 1001, 1002, 1001]).is_empty()
-}
-
-test "an empty folder is not reported as complete" {
-    assert report([]) == "no frames found\n"
+test "the largest frame number is no problem" {
+    let names: Vec<str> = ["a.18446744073709551615.exr", "a.18446744073709551615.exr", "a.18446744073709551613.exr"]
+    assert gaps(sequences(names)[0].frames) == [Gap { first: 18_446_744_073_709_551_614, last: 18_446_744_073_709_551_614 }]
 }
 
 test "dropping any inner frame leaves exactly one gap" (seed: u64, mut random: std.Tape) {
     let length = random.pick(200) + 3
     let dropped = random.pick(length - 2) + 1
-    let frames: Vec<u64> = []
+    let names: Vec<str> = []
     for i in 0..length {
-        if i != dropped { frames.push(1001 + i) }
+        if i != dropped { names.push("a.${1001 + i}.exr") }
     }
-    let missing = gaps(frames)
-    assert missing.len() == 1
-    assert missing[0].first == 1001 + dropped
-    assert missing[0].last == 1001 + dropped
+    let found = sequences(names)
+    assert found.len() == 1
+    assert gaps(found[0].frames) == [Gap { first: 1001 + dropped, last: 1001 + dropped }]
+}
+
+test "checks folders, and doesn't call an empty one complete" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.create_dir("/full")?
+        std.sys.Fs.create_dir("/gap")?
+        std.sys.Fs.create_dir("/empty")?
+        for name in ["/full/a.1.exr", "/full/a.2.exr", "/gap/a.1.exr", "/gap/a.3.exr"] { std.sys.write_text(name, "")? }
+        assert run(Args { folders: ["/full"] })? == 0
+        assert run(Args { folders: ["/full", "/gap"] })? == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"name\":\"/gap/a.#.exr\"")
+        assert run(Args { folders: ["/empty"] })? == 2
+        let stopped = try { run(Args { folders: ["/none"] })?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        assert stopped
+    }
+}
+
+test "reads its command line" {
+    assert cli.parse<Args>(["a", "b c"])?.folders == ["a", "b c"]
 }

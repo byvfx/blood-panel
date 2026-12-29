@@ -42,6 +42,11 @@ test "git isn't sent to another repo by the environment, and can't download" {
     }
 }
 
+test "uses a hook's index only if it belongs to the repo" {
+    for i in ["C:/r/.git/index.lock", "c:\\r\\.git\\next-index-12.lock"] { assert is_index_of(i, "C:/r/.git") }
+    for i in [".git/index", "C:/other/.git/index", "C:/r/.git/worktrees/w/index", "C:/r/.gitx/index", ""] { assert !is_index_of(i, "C:/r/.git") }
+}
+
 test "knows a path in a cache folder" {
     for p in ["node_modules/a.js", "a/__pycache__/", "a/.venv/b/c"] { assert in_cache(p) }
     for p in ["data/", "node_modules", "src/venv/a", ""] { assert !in_cache(p) }

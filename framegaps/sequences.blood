@@ -1,0 +1,52 @@
+namespace framegaps
+
+/// The files whose names differ only in the frame number.
+pub struct Sequence {
+    /// The file name with `#` for the frame number.
+    pub name: str,
+    /// Sorted, without duplicates.
+    pub frames: Vec<u64>,
+}
+
+@derive(Copy, Eq, Show)
+pub struct Gap { pub first: u64, pub last: u64 }
+
+@derive(Eq, Ord, Show)
+pub struct Frame { pub sequence: str, pub number: u64 }
+
+/// Splits names such as `beauty.1001.exr` and `beauty_1001.exr`. In `shot_v002.exr` the number is a version, not a frame.
+pub fn frame_of(name: str) -> Option<Frame> {
+    let dot = name.rfind(".") ?? return .None
+    let from = dot
+    while from > 0 && std.text.is_ascii_digit(name.byte(from - 1)) { from -= 1 }
+    if from == dot || from == 0 || (name.byte(from - 1) != '.' && name.byte(from - 1) != '_') { return .None }
+    // A number too large for a frame isn't one.
+    let number = std.num.parse_u64(name[from..dot]) catch { std.Malformed { .. } => return .None, std.Overflow {} => return .None }
+    .Some(Frame { sequence: "${name[0..from]}#${name[dot..name.len()]}", number: number })
+}
+
+/// Sorts names into sequences, in order of name. Names without a frame number are left out.
+pub fn sequences(names: Vec<str>) -> Vec<Sequence> {
+    let frames: Vec<Frame> = []
+    for n in names { if frame_of(n.trim()) is .Some(f) { frames.push(f) } }
+    frames.sort()
+    let found: Vec<Sequence> = []
+    for f in frames {
+        let last = found.len()
+        if last == 0 || found[last - 1].name != f.sequence {
+            found.push(Sequence { name: f.sequence.clone(), frames: [f.number] })
+        } else if found[last - 1].frames[found[last - 1].frames.len() - 1] != f.number {
+            found[last - 1].frames.push(f.number)
+        }
+    }
+    found
+}
+
+/// Missing ranges between the first and last frame. `frames` must be sorted.
+pub fn gaps(frames: Vec<u64>) -> Vec<Gap> {
+    let found: Vec<Gap> = []
+    for i in 1..std.num.max(frames.len(), 1) {
+        if frames[i] - frames[i - 1] > 1 { found.push(Gap { first: frames[i - 1] + 1, last: frames[i] - 1 }) }
+    }
+    found
+}

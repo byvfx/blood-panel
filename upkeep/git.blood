@@ -9,22 +9,42 @@ pub service Git default Git.Live {
 
 pub layer Git.Live: Git needs { std.sys.Env, std.sys.Process } {
     fn run(repo: str, args: Vec<str>) -> str fails { GitFailed } {
-        let cmd = std.sys.command("git")
-        // Without this flag even `git status` may rewrite the index.
-        for a in ["--no-optional-locks", "-C", repo.clone()] { std.sys.arg(mut cmd, a) }
-        for a in args { std.sys.arg(mut cmd, a) }
-        let env = clean_env()
-        // Git may otherwise download missing files into a partial clone. Only newer versions know the first setting.
-        for v in ["GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none"] { env.push(v.clone()) }
-        cmd.env = .Some(env)
-        std.sys.timeout(mut cmd, 60_000_000_000)
-        let out = std.sys.Process.run_status(cmd) catch {
-            std.sys.IoError { kind, .. } => fail GitFailed { message: "could not run git: $kind" }
-        }
-        if out.timed_out { fail GitFailed { message: "git took longer than 60 seconds" } }
-        if out.status is .Code { code } && code == 0 { return out.stdout.clone() }
-        fail GitFailed { message: out.stderr.trim() }
+        let index = hook_index() ?? return run_git(repo, args, .None)?
+        let git_dir = run_git(repo, ["rev-parse", "--absolute-git-dir"], .None)?.trim()
+        run_git(repo, args, if is_index_of(index, git_dir) { .Some(index) } else { .None })?
     }
+}
+
+/// During `git commit -a`, what is about to be committed is only in a temporary index, which git names in this variable.
+priv fn hook_index() -> Option<str> needs { std.sys.Env } {
+    for v in std.sys.Env.vars() { if std.text.upper(v.0) == "GIT_INDEX_FILE" && !v.1.is_empty() { return .Some(v.1.clone()) } }
+    .None
+}
+
+/// Whether an index is directly in this git folder. One from another repo must not be used.
+pub fn is_index_of(index: str, git_dir: str) -> bool {
+    let path = std.text.lower(index.replace("\\", "/"))
+    let folder = "${std.text.lower(git_dir.replace("\\", "/"))}/"
+    path.starts_with(folder) && !path[folder.len()..path.len()].contains("/")
+}
+
+priv fn run_git(repo: str, args: Vec<str>, index: Option<str>) -> str needs { std.sys.Env, std.sys.Process } fails { GitFailed } {
+    let cmd = std.sys.command("git")
+    // Without this flag even `git status` may rewrite the index.
+    for a in ["--no-optional-locks", "-C", repo.clone()] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    let env = clean_env()
+    // Git may otherwise download missing files into a partial clone. Only newer versions know the first setting.
+    for v in ["GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none"] { env.push(v.clone()) }
+    if index is .Some(file) { env.push("GIT_INDEX_FILE=$file") }
+    cmd.env = .Some(env)
+    std.sys.timeout(mut cmd, 60_000_000_000)
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { kind, .. } => fail GitFailed { message: "could not run git: $kind" }
+    }
+    if out.timed_out { fail GitFailed { message: "git took longer than 60 seconds" } }
+    if out.status is .Code { code } && code == 0 { return out.stdout.clone() }
+    fail GitFailed { message: out.stderr.trim() }
 }
 
 /// The entries of git's `-z` output.

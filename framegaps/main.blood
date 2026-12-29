@@ -1,64 +1,82 @@
-/// Reads file names on stdin, one per line, and prints the missing frame ranges.
-/// Expects one sequence named like `beauty.1001.exr`; other names are skipped.
 namespace framegaps
 
-@derive(Copy, Eq, Show)
-pub struct Gap { first: u64, last: u64 }
+/// Finds missing frames in image sequences.
+@derive(cli.Command)
+@cli.Command(name: "framegaps", version: "0.1.0", after_help: "Without a folder it reads file names from standard input, one per line. It goes by names such as\nbeauty.1001.exr and beauty_1001.exr, and never opens the files. It can't know about frames missing\nbefore the first or after the last one, so compare those two with the shot's range.\n\nExit codes: 0 no gaps, 1 frames are missing, 2 could not check, or no frames found.\n\nExamples:\n  framegaps renders/shot010\n  git ls-files | framegaps\n")
+pub struct Args {
+    @cli.Command(positional: true, help: "Folders to check, without their subfolders", value_name: "FOLDER")
+    folders: Vec<str>,
+}
 
-/// The number between the last two dots, if there is one.
-pub fn frame_of(name: str) -> Option<u64> {
-    let parts = name.trim().split(".")
-    if parts.len() < 3 { return .None }
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     try {
-        .Some(std.num.parse_u64(parts[parts.len() - 2])?)
+        run(cli.parse<Args>(std.os.args())?)?
     } catch {
-        std.Malformed { .. } => .None,
-        std.Overflow {} => .None,
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("framegaps: $kind $path")
+            2
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("framegaps: the names on standard input aren't UTF-8")
+            2
+        },
+        u => cli.report(u),
     }
 }
 
-pub fn frames_in(listing: str) -> Vec<u64> {
-    let frames: Vec<u64> = []
-    for line in listing.lines() {
-        if frame_of(line) is .Some(n) { frames.push(n) }
+pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    let names: Vec<str> = []
+    for folder in args.folders {
+        for e in std.sys.Fs.list(folder)? { if e.kind != .Dir { names.push(std.path.join(folder, e.name)) } }
     }
-    frames
-}
-
-/// Missing ranges between the lowest and highest frame. Order and duplicates don't matter.
-pub fn gaps(frames: Vec<u64>) -> Vec<Gap> {
-    let sorted = frames.clone()
-    sorted.sort()
-    let found: Vec<Gap> = []
-    if sorted.is_empty() { return found }
-    let previous = sorted[0]
-    for frame in sorted {
-        if frame > previous + 1 {
-            found.push(Gap { first: previous + 1, last: frame - 1 })
+    if args.folders.is_empty() {
+        // Otherwise it would seem to hang.
+        if std.sys.Stdio.is_tty(0) {
+            std.sys.Stdio.eprintln("framegaps: give a folder, or pipe file names in. See --help")
+            return 2
         }
-        previous = frame
+        names = [l.clone() for l in std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?.lines()]
     }
-    found
+    let found = sequences(names)
+    if found.is_empty() {
+        std.sys.Stdio.eprintln("framegaps: no names with a frame number, such as beauty.1001.exr")
+        return 2
+    }
+    std.sys.Stdio.write_out(report_json(found))?
+    for s in found { if !gaps(s.frames).is_empty() { return 1 } }
+    0
 }
 
-pub fn report(frames: Vec<u64>) -> str {
-    if frames.is_empty() { return "no frames found\n" }
-    let missing = gaps(frames)
-    if missing.is_empty() { return "no gaps\n" }
-    let out = ""
-    for gap in missing {
-        if gap.first == gap.last {
-            out.push("missing ${gap.first}\n")
-        } else {
-            out.push("missing ${gap.first}-${gap.last}\n")
+/// One JSON object on one line.
+pub fn report_json(found: Vec<Sequence>) -> str {
+    let clean = true
+    for s in found { if !gaps(s.frames).is_empty() { clean = false } }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", "framegaps/1")
+    w.field_bool("clean", clean)
+    w.key("sequences")
+    w.begin_array()
+    for s in found {
+        w.begin_object()
+        w.field_str("name", s.name)
+        w.field_u64("first", s.frames[0])
+        w.field_u64("last", s.frames[s.frames.len() - 1])
+        w.field_u64("frames", s.frames.len())
+        w.key("missing")
+        w.begin_array()
+        for g in gaps(s.frames) {
+            w.begin_object()
+            w.field_u64("first", g.first)
+            w.field_u64("last", g.last)
+            w.end_object()
         }
+        w.end_array()
+        w.end_object()
     }
+    w.end_array()
+    w.end_object()
+    let out = w.finish()
+    out.push("\n")
     out
-}
-
-pub fn main() fails { std.sys.IoError, std.Malformed } {
-    provide { std.sys.Host } {
-        let listing = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
-        std.sys.Stdio.write_out(report(frames_in(listing)))?
-    }
 }

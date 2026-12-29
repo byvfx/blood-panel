@@ -50,7 +50,7 @@ def fingerprint(repo):
 
 def run(tool, repo, *args, env=ENV):
     before = fingerprint(repo)
-    p = subprocess.run([str(EXES / f"{tool}.exe"), *args, str(repo)], env=env, capture_output=True, text=True, encoding="utf-8")
+    p = subprocess.run([str(EXES / f"{tool}.exe"), *args, str(repo)], cwd=repo, env=env, capture_output=True, text=True, encoding="utf-8")
     check(f"{tool} {' '.join(args)[:40]} left the repo untouched", fingerprint(repo) == before)
     return p.returncode, json.loads(p.stdout) if p.stdout else None, p.stderr
 
@@ -71,8 +71,21 @@ def strays(base):
     check("strays is quiet when everything is allowed", code == 0 and report["clean"], report)
     code, report, _ = run("strays", repo / "a b", "--max-mb", "1")
     check("strays checks the whole repo from a subfolder", code == 1 and found(report) == want, report)
+    hooked = make_repo(base, "hooked", {"a.txt": "x"})
+    put(hooked, {".git/hooks/pre-commit": f"#!/bin/sh\n'{(EXES / 'strays.exe').as_posix()}' --max-mb 1\n"})
+    commit = lambda *args: subprocess.run(["git", "-C", str(hooked), "commit", "-q", "-m", "x", *args], env=ENV, capture_output=True, text=True, encoding="utf-8")
+    put(hooked, {".env": "x"})
+    git(hooked, "add", ".env")
+    check("a pre-commit hook with strays stops a staged .env", commit().returncode == 1)
+    git(hooked, "rm", "-q", "--cached", ".env")
+    put(hooked, {"a.txt": b"x" * 2_000_000})
+    for args in (["-a"], ["a.txt"]):
+        p = commit(*args)
+        check(f"the hook sees what commit {args[0]} is about to commit", p.returncode == 1 and "large_file" in p.stdout + p.stderr, p)
+    put(hooked, {"a.txt": "small"})
+    check("the hook lets a clean commit through", commit("-a").returncode == 0)
     other = make_repo(base, "other", {"a": "x"})
-    code, report, _ = run("strays", repo, "--max-mb", "1", env={**ENV, "GIT_DIR": str(other / ".git")})
+    code, report, _ = run("strays", repo, "--max-mb", "1", env={**ENV, "GIT_DIR": str(other / ".git"), "GIT_INDEX_FILE": str(other / ".git" / "index")})
     check("strays checks the repo it was given, whatever GIT_DIR says", code == 1 and found(report) == want, report)
     git(repo, "config", "uploadpack.allowFilter", "true")
     partial = base / "partial"

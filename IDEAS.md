@@ -5,16 +5,16 @@ Written 2026-12-28 against Blood v0.0.26. Sizes are relative to each other: S, M
 ## Start with these
 
 ### 1. `framegaps`: missing-frame finder (S, first version done)
-Reads a file listing and prints missing frame ranges.
+Reads a folder or a list of names and reports the missing frames of each sequence.
 - **Tests Blood on:** basic syntax, error handling, property tests, and the edit-and-test loop.
-- **Next:** several sequences in one folder, `name_1001.exr` names, zero-byte files.
+- **Next:** an expected range, such as `--range 1001-1100`, and empty files.
 
-### 2. `publish-gate`: prove Bjorn's rule (S)
+### 2. `publish-gate`: prove an approval rule (S)
 Model "every mutation has a checkpoint, every publish has a person" as a small state machine. Blood's `verify` package
 checks every reachable state and shows the steps to any state that breaks the rule.
 - **Tests Blood on:** model checking, its most unusual feature for this kind of work.
 - **Done when:** the rule is proved, and removing the approval step on purpose produces a counterexample.
-- **Limit:** it proves the model, not Bjorn's real code.
+- **Limit:** it proves the model, not the real code.
 
 ### 3. `houdini-dll`: a Blood function inside Houdini (M)
 Build a DLL with `--emit cdylib` and call it on point positions from a Python SOP through `ctypes`. Start with noise
@@ -32,10 +32,10 @@ Reports layers, windows, compression, attributes and missing pixel data as JSON 
 Boxes and spheres, compiled to WebAssembly and drawn on a canvas.
 - **Tests Blood on:** numeric speed and WebAssembly size. Properties to test: momentum is conserved, stacks come to rest,
   and the same seed gives the same result.
-- **Compare with:** a simple RODEO scene.
+- **Compare with:** the same scene in an established solver.
 
 ### 6. `safe-ingest`: delivery renamer (M)
-The copy step from BjornIO: a plan goes in, renamed copies come out.
+Takes a list of files to deliver: a plan goes in, renamed copies come out.
 - **Tests Blood on:** swapping the real file system for an in-memory one in tests.
 - **Properties to test:** originals never change, nothing is overwritten, and a failure halfway can be resumed.
 
@@ -55,7 +55,7 @@ Reads `git ls-files` and reports build outputs, backups, stray EXRs, very large 
 
 ### 10. `docdrift`: docs that no longer match the repo (S to M, first version done)
 Reports links to missing files, folders the README doesn't mention, and commands that use flags that don't exist.
-- **Risk:** false alarms, which would make people ignore it. The first run on Floki and Clipper gave 620, almost all from
+- **Risk:** false alarms, which would make people ignore it. The first run on two real repos gave 620, almost all from
   wiki pages that link to each other without `.md`. It allows for those now.
 - **Next:** `#section` links.
 

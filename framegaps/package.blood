@@ -1,6 +1,6 @@
-/// `framegaps`: finds missing frames in an image sequence.
+/// `framegaps`: finds missing frames in image sequences.
 Package {
     name: "framegaps"
     entry: "framegaps.main"
-    caps: [.Stdio]
+    caps: [.Env, .Fs, .Stdio]
 }
