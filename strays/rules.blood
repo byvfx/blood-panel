@@ -1,11 +1,14 @@
 /// Decides which tracked files look like they don't belong in git.
 namespace strays
 
-pub struct File { pub path: str, pub size: u64 }
+pub struct File {
+    pub path: str,
+    /// `.None` when git doesn't have the content here, as in a partial clone.
+    pub size: Option<u64>,
+}
 
 /// Without `.obj`, which is usually a mesh in the repos this is for.
 const COMPILED: Vec<str> = [".o", ".a", ".lib", ".dll", ".so", ".dylib", ".exe", ".pdb", ".ilk", ".pyc", ".pyo", ".class"]
-const CACHES: Vec<str> = ["node_modules", "__pycache__", ".blood", ".blood-db", ".venv", ".pytest_cache", ".mypy_cache", ".ruff_cache"]
 const BACKUPS: Vec<str> = ["*.bak", "*.bak-*", "*.bak.*", "*.orig", "*.rej", "*.swp", "*.swo", "*~", "*.tmp"]
 const SYSTEM: Vec<str> = [".ds_store", "thumbs.db", "desktop.ini"]
 const RENDERS: Vec<str> = [".exr", ".vdb", ".bgeo", ".bgeo.sc", ".sim"]
@@ -29,8 +32,8 @@ pub fn find_strays(files: Vec<File>, ignored: Vec<str>, allow: Vec<str>, max_siz
         } else if ignored_set.contains(f.path) {
             found.push(upkeep.Finding { code: "ignored_but_tracked", path: f.path.clone(), message: ".gitignore says to leave this out, but git still tracks it." })
         }
-        if f.size > max_size {
-            found.push(upkeep.Finding { code: "large_file", path: f.path.clone(), message: "This file is ${megabytes(f.size)} MB." })
+        if f.size is .Some(size) && size > max_size {
+            found.push(upkeep.Finding { code: "large_file", path: f.path.clone(), message: "This file is ${megabytes(size)} MB." })
         }
     }
     found
@@ -43,7 +46,7 @@ priv fn kind_of(path: str, all: Set<str>) -> Option<(str, str)> {
     if upkeep.matches_any(SECRETS, name) && !TEMPLATES.contains(name) {
         return .Some(("secret_name", "The name suggests a password, key or token. Check what is inside."))
     }
-    if in_cache(lower) || in_cargo_target(path, all) {
+    if upkeep.in_cache(lower) || in_cargo_target(path, all) {
         return .Some(("build_output", "This is in a folder that a tool generates."))
     }
     if ends_with_any(name, COMPILED) { return .Some(("build_output", "This looks like a compiled file.")) }
@@ -57,12 +60,6 @@ priv fn kind_of(path: str, all: Set<str>) -> Option<(str, str)> {
 
 priv fn ends_with_any(name: str, endings: Vec<str>) -> bool {
     for e in endings { if name.ends_with(e) { return true } }
-    false
-}
-
-priv fn in_cache(lower: str) -> bool {
-    let parts = lower.split("/")
-    for i in 0..parts.len() - 1 { if CACHES.contains(parts[i]) { return true } }
     false
 }
 

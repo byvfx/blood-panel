@@ -92,6 +92,14 @@ From the repo checkers, 2026-12-29:
 - A command that times out on Windows raises an `IoError` of kind `.TimedOut` instead of setting `timed_out`.
 - In-memory files use Unix paths, so they missed both of these. Tests on real folders found them.
 
+From the review of the repo checkers, about git and Python:
+
+- `git worktree remove` deletes ignored files without asking.
+- `GIT_DIR` overrides `git -C`, so a tool started from a git hook can end up in another repo.
+- In a partial clone, asking for a file's size downloads it. `GIT_NO_LAZY_FETCH` did nothing in git 2.43, but
+  `GIT_ALLOW_PROTOCOL=none` makes git fail instead.
+- Python reuses its cached bytecode if a file changes within the same second and keeps its size.
+
 ## How to judge it
 
 Write one of these in Rust as well (1 or 4 are good choices) and record:

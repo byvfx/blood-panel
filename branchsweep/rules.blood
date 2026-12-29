@@ -19,6 +19,8 @@ pub struct Worktree {
     pub locked: bool,
     /// Git says its folder no longer exists.
     pub prunable: bool,
+    /// Files that git ignores, apart from caches. `.None` when they weren't listed.
+    pub ignored: Option<Vec<str>> = .None,
 }
 
 pub struct Stash { pub name: str, pub time: i64, pub subject: str }
@@ -28,6 +30,8 @@ pub struct State {
     /// The branch that finished work ends up in, such as `origin/main`.
     pub base: str,
     pub base_commit: str,
+    /// The default branches of the remotes.
+    pub defaults: Vec<str>,
     pub branches: Vec<Branch>,
     /// The main folder comes first, as git lists it.
     pub worktrees: Vec<Worktree>,
@@ -35,6 +39,8 @@ pub struct State {
 }
 
 const DAY: i64 = 86_400
+/// Branches that stay, even when another branch contains them.
+const LASTING: Vec<str> = ["main", "master", "develop"]
 
 /// `days` is how long a branch or stash may go untouched.
 pub fn find_leftovers(s: State, now: i64, days: i64) -> Vec<upkeep.Finding> {
@@ -51,15 +57,16 @@ pub fn find_leftovers(s: State, now: i64, days: i64) -> Vec<upkeep.Finding> {
             })
             pruned = true
         } else if w.branch is .Some(name) && merged_branch(s, name) {
+            let safe = if w.ignored is .Some(files) { files.is_empty() } else { false }
             found.push(upkeep.Finding {
                 code: "merged_worktree", path: w.path.clone(),
-                message: "Its branch $name is fully in ${s.base}. Git refuses to remove the folder if it has uncommitted files.",
-                command: git_command(s.repo, ["worktree", "remove", w.path.clone()]),
+                message: "Its branch $name is fully in ${s.base}. ${about_ignored(w.ignored)}",
+                command: if safe { git_command(s.repo, ["worktree", "remove", w.path.clone()]) } else { .None },
             })
         }
     }
     for b in s.branches {
-        if is_base(b.name, s.base) || is_main_checkout(s, b.name) { continue }
+        if is_lasting(s, b.name) || is_main_checkout(s, b.name) { continue }
         let age = std.num.max(now - b.time, 0) / DAY
         if merged_branch(s, b.name) {
             found.push(upkeep.Finding {
@@ -105,13 +112,24 @@ priv fn review(repo: str, base: str, branch: str) -> Option<str> {
 /// A branch at the same commit as the base has probably just been made, so it doesn't count.
 priv fn merged_branch(s: State, name: str) -> bool {
     for b in s.branches {
-        if b.name == name { return b.merged && b.commit != s.base_commit && !is_base(name, s.base) }
+        if b.name == name { return b.merged && b.commit != s.base_commit && !is_lasting(s, name) }
     }
     false
 }
 
-/// Whether a local branch is the base itself or its local copy.
-priv fn is_base(name: str, base: str) -> bool { name == base || base == "origin/$name" }
+/// Whether a local branch is there to stay: the base, the local copy of a remote base, or a usual main branch.
+priv fn is_lasting(s: State, name: str) -> bool {
+    name == s.base || s.base.ends_with("/$name") || LASTING.contains(name) || s.defaults.contains(name)
+}
+
+/// `git worktree remove` refuses to delete changed and untracked files, but deletes ignored ones without a word.
+priv fn about_ignored(ignored: Option<Vec<str>>) -> str {
+    let files = ignored.clone() ?? return "Its ignored files couldn't be listed. Look at them first, because removing the folder deletes them."
+    if files.is_empty() { return "It has no ignored files apart from caches." }
+    let shown = std.text.join(files.slice(0, std.num.min(files.len(), 5)), ", ")
+    let more = if files.len() > 5 { " and ${files.len() - 5} more" } else { "" }
+    "Removing the folder would also delete files that git ignores: $shown$more. Move what you need first."
+}
 
 priv fn is_main_checkout(s: State, name: str) -> bool {
     !s.worktrees.is_empty() && s.worktrees[0].branch == .Some(name.clone())

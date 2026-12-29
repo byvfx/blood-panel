@@ -3,16 +3,20 @@ namespace upkeep
 pub struct GitFailed { pub message: str }
 
 /// Runs git on a repo. The tools only ask questions, so no command here may change the repo.
-pub shareable service Git default Git.Live {
+pub service Git default Git.Live {
     fn run(repo: str, args: Vec<str>) -> str fails { GitFailed };
 }
 
-pub layer Git.Live: Git needs { std.sys.Process } {
+pub layer Git.Live: Git needs { std.sys.Env, std.sys.Process } {
     fn run(repo: str, args: Vec<str>) -> str fails { GitFailed } {
         let cmd = std.sys.command("git")
         // Without this flag even `git status` may rewrite the index.
         for a in ["--no-optional-locks", "-C", repo.clone()] { std.sys.arg(mut cmd, a) }
         for a in args { std.sys.arg(mut cmd, a) }
+        let env = clean_env()
+        // Git may otherwise download missing files into a partial clone. Only newer versions know the first setting.
+        for v in ["GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=none"] { env.push(v.clone()) }
+        cmd.env = .Some(env)
         std.sys.timeout(mut cmd, 60_000_000_000)
         let out = std.sys.Process.run_status(cmd) catch {
             std.sys.IoError { kind, .. } => fail GitFailed { message: "could not run git: $kind" }
@@ -26,6 +30,11 @@ pub layer Git.Live: Git needs { std.sys.Process } {
 /// The entries of git's `-z` output.
 pub fn nul_split(text: str) -> Vec<str> {
     [e.clone() for e in text.split("\0") if !e.is_empty()]
+}
+
+/// The top folder of the repo that `folder` is in. In a subfolder, `git ls-files` lists only what is below it.
+pub fn top_folder(folder: str) -> str needs { Git } fails { GitFailed } {
+    Git.run(folder, ["rev-parse", "--show-toplevel"])?.trim()
 }
 
 /// Paths in the index, with `/` between folders.

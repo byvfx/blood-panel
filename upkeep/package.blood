@@ -1,5 +1,5 @@
 /// What the repo checkers share: running git read-only, path patterns and the JSON report.
 Package {
     name: "upkeep"
-    caps: [.Process]
+    caps: [.Env, .Process]
 }

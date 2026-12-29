@@ -45,6 +45,7 @@ pub fn run(args: Args) -> u8
     fails { upkeep.GitFailed, Refused, Failure, std.sys.IoError }
 {
     let repo = args.repo.clone() ?? "."
+    let top = upkeep.top_folder(repo)?
     let tests = std.text.split_whitespace(args.r#test)
     if tests.is_empty() { fail Failure { message: "--test needs a command" } }
     let files = upkeep.nul_split(upkeep.Git.run(repo, ["ls-files", "-z", "-co", "--exclude-standard", "--deduplicate"])?)
@@ -61,10 +62,11 @@ pub fn run(args: Args) -> u8
 
     let before = checksums(repo, files)
     let base = args.work.clone() ?? std.sys.Env.var("TEMP") ?? std.sys.Env.var("TMPDIR") ?? "/tmp"
-    let sandbox = Sandbox.create(base, repo, "${std.sys.Clock.wall().ns}")?
+    let sandbox = Sandbox.create(base, top, "${std.sys.Clock.wall().ns}")?
     let plan = Plan {
         repo: repo.clone(), files: files.clone(), breakages: chosen.clone(), tests: tests,
         build: std.text.split_whitespace(args.build.clone() ?? ""), jobs: jobs,
+        env: upkeep.clean_env(),
     }
     let result = try run_all(plan, sandbox)
     let after = checksums(repo, files)
@@ -76,6 +78,9 @@ pub fn run(args: Args) -> u8
         if before[i] != after[i] { fail Failure { message: "${files[i]} changed in the repo during the run, so the results can't be trusted" } }
     }
     let outcomes = result?
+    if count(outcomes, .Invalid) == chosen.len() {
+        fail Failure { message: "none of the ${chosen.len()} changes got past --build, so no test was tried" }
+    }
     let found: Vec<upkeep.Finding> = []
     for i in 0..chosen.len() {
         if outcomes[i] == .Survived {

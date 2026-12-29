@@ -32,17 +32,27 @@ pub fn is_target(path: str) -> bool {
 }
 
 /// How a language writes strings and comments.
-@derive(Copy) priv enum Style { Python, Script, Other }
+@derive(Copy)
+priv enum Style {
+    Python,
+    /// JavaScript and TypeScript.
+    Script,
+    /// Rust and Blood, where a string may span lines and `r#"..."#` has no escapes.
+    Raw,
+    Other,
+}
 
 priv fn style_of(path: str) -> Style {
     let lower = std.text.lower(path)
     if lower.ends_with(".py") { return .Python }
     for e in ["js", "ts", "jsx", "tsx"] { if lower.ends_with(e) { return .Script } }
+    if lower.ends_with(".rs") || lower.ends_with(".blood") { return .Raw }
     .Other
 }
 
 pub fn find_breakages(path: str, text: str) -> Vec<Breakage> {
     let style = style_of(path)
+    let rust = std.text.lower(path).ends_with(".rs")
     let python = style is .Python
     let list = changes()
     let found: Vec<Breakage> = []
@@ -50,9 +60,7 @@ pub fn find_breakages(path: str, text: str) -> Vec<Breakage> {
     let i: u64 = 0
     while i < text.len() {
         let c = text.byte(i)
-        // Rust keeps its unit tests at the end of the file.
-        if c == '#' && starts_at(text, i, "#[cfg(test)]") { break }
-        let end = skip_end(text, i, style)
+        let end = if rust && starts_at(text, i, TEST_ONLY) { item_end(text, i + TEST_ONLY.len()) } else { skip_end(text, i, style) }
         if end > i {
             while i < end {
                 if text.byte(i) == '\n' { line += 1 }
@@ -74,6 +82,32 @@ pub fn find_breakages(path: str, text: str) -> Vec<Breakage> {
     found
 }
 
+const TEST_ONLY: str = "#[cfg(test)]"
+
+/// Where the Rust item that starts at `i` ends: after its `;` or its closing brace.
+priv fn item_end(s: str, i: u64) -> u64 {
+    let depth: u64 = 0
+    let j = i
+    while j < s.len() {
+        let end = skip_end(s, j, .Raw)
+        if end > j {
+            j = end
+            continue
+        }
+        let c = s.byte(j)
+        if c == '(' || c == '[' || c == '{' { depth += 1 }
+        if c == ')' || c == ']' || c == '}' {
+            // The end of what the item is in.
+            if depth == 0 { return j }
+            depth -= 1
+            if depth == 0 && c == '}' { return j + 1 }
+        }
+        if c == ';' && depth == 0 { return j + 1 }
+        j += 1
+    }
+    s.len()
+}
+
 /// The text with this one change made.
 pub fn apply(b: Breakage, text: str) -> str {
     "${text[0..b.at]}${b.after}${text[b.at + b.before.len()..text.len()]}"
@@ -85,14 +119,19 @@ priv fn skip_end(s: str, i: u64, style: Style) -> u64 {
     if style is .Python {
         if c == '#' { return line_end(s, i) }
         for q in ["\"\"\"", "'''"] { if starts_at(s, i, q) { return after(s, i + 3, q) } }
-        if c == '"' || c == '\'' { return string_end(s, i) }
+        if c == '"' || c == '\'' { return line_string_end(s, i) }
         return i
     }
     if starts_at(s, i, "//") { return line_end(s, i) }
     if starts_at(s, i, "/*") { return after(s, i + 2, "*/") }
+    if style is .Script && c == '"' { return line_string_end(s, i) }
+    if style is .Raw && c == 'r' {
+        let end = raw_string_end(s, i)
+        if end > i { return end }
+    }
     if c == '"' || c == '`' { return string_end(s, i) }
     if c == '\'' {
-        if style is .Script { return string_end(s, i) }
+        if style is .Script { return line_string_end(s, i) }
         return char_end(s, i)
     }
     i
@@ -104,6 +143,31 @@ priv fn char_end(s: str, i: u64) -> u64 {
     // One character is at most 4 bytes.
     for j in i + 2..std.num.min(i + 6, s.len()) { if s.byte(j) == '\'' { return j + 1 } }
     i
+}
+
+/// Where a string that can't span lines ends. A lone quote, as in the JSX text `don't`, hides only the rest of its line.
+priv fn line_string_end(s: str, i: u64) -> u64 {
+    let quote = s.byte(i)
+    let j = i + 1
+    while j < s.len() && s.byte(j) != '\n' {
+        if s.byte(j) == quote { return j + 1 }
+        // A backslash at the end of a line continues the string on the next one.
+        if s.byte(j) == '\\' { j += if starts_at(s, j + 1, "\r\n") { 3 } else { 2 } } else { j += 1 }
+    }
+    std.num.min(j, s.len())
+}
+
+/// Where `r"..."` or `r#"..."#` ends, or `i` if the `r` at `i` starts neither.
+priv fn raw_string_end(s: str, i: u64) -> u64 {
+    // `br"..."` and `cr"..."` are raw strings too, but in `var"` the r is part of a name.
+    let start = if i > 0 && (s.byte(i - 1) == 'b' || s.byte(i - 1) == 'c') { i - 1 } else { i }
+    if start > 0 && is_name(s.byte(start - 1)) { return i }
+    let open = i + 1
+    while open < s.len() && s.byte(open) == '#' { open += 1 }
+    if open == s.len() || s.byte(open) != '"' { return i }
+    let close = "\""
+    for _ in i + 1..open { close.push("#") }
+    after(s, open + 1, close)
 }
 
 priv fn string_end(s: str, i: u64) -> u64 {

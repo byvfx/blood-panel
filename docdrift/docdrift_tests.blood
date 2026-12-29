@@ -35,6 +35,46 @@ test "skips links in code and comments" {
     assert targets("a ` b [c](z.md)") == ["z.md"]
 }
 
+test "skips code in quotes, but not other quoted text" {
+    assert targets("> ```\n> [a](x.md)\n> ```\n> [b](y.md)") == ["y.md"]
+    assert targets("> > ```\n> > [a](x.md)\n> [b](y.md)") == ["y.md"]
+    assert targets(">\n> [a](x.md)\n>") == ["x.md"]
+    // One space after the mark belongs to it.
+    assert targets(">     [a](x.md)\n>\n>    [b](y.md)") == ["y.md"]
+    assert strip_quotes("   > x", 9).depth == 1
+    assert strip_quotes("    > x", 9).depth == 0
+    // Without the quote mark, the block is over.
+    assert targets("> ```\n> [a](x.md)\n[b](y.md)") == ["y.md"]
+    assert commands("> ```sh\n> run --x\n> ```\n```\n> out --y\n```") == ["run --x", "> out --y"]
+}
+
+test "skips indented code, but not what belongs to a list" {
+    assert targets("text\n\n    [a](x.md)\n\n\t[b](y.md)\n[c](z.md)") == ["z.md"]
+    assert targets("text\n    [a](x.md)") == ["x.md"]
+    assert targets("- item\n\n    [a](x.md)\n\n    - [b](y.md)\n\n        [c](z.md)") == ["x.md", "y.md", "z.md"]
+    assert targets("10. item\n\n    [a](x.md)\n\ntext\n\n    [b](y.md)") == ["x.md"]
+    for mark in ["-", "*", "+", "1.", "23)"] {
+        assert targets("$mark item\n\n    [a](x.md)") == ["x.md"]
+        // A line with nothing but the mark.
+        assert targets("$mark\n[a](x.md)") == ["x.md"]
+    }
+    for mark in ["=", "1:", "a"] { assert targets("$mark item\n\n    [a](x.md)") == [] }
+    assert targets("12\n[a](x.md)") == ["x.md"]
+    // A paragraph of the item doesn't end the list.
+    assert targets("- item\n\n  more\n\n    [a](x.md)") == ["x.md"]
+    assert targets("text\n\n    - [a](x.md)") == []
+    assert targets("    [a](x.md)") == []
+    assert targets("```\n```\n    [a](x.md)") == []
+    assert targets("-not a list\n\n    [b](y.md)") == []
+}
+
+test "skips comments anywhere in a line" {
+    assert targets("[a](x.md) <!-- [b](y.md) --> [c](z.md)") == ["x.md", "z.md"]
+    assert targets("[a](x.md) <!-- [b](y.md)\n[c](z.md)\n--> [d](w.md)") == ["x.md", "w.md"]
+    assert targets("`<!--` [a](x.md)") == ["x.md"]
+    assert commands("<!-- `run --x` --> `go --y`") == ["go --y"]
+}
+
 test "counts lines from one" {
     let doc = read_doc("# T\n\n```sh\nrun --x\n```\n[a](b)")
     assert doc.snippets[0].line == 4
@@ -113,6 +153,8 @@ test "reads flags from help" {
     let flags = flags_in("usage: x [--all] [-k TEXT], --dry-run=WHEN well-known a-b\n  -o, --out FILE")
     for f in ["--all", "-k", "--dry-run", "-o", "--out"] { assert flags.contains(f) }
     assert flags.len() == 5
+    let git = flags_in("-q, --[no-]quiet, --[no-")
+    for f in ["-q", "--quiet", "--no-quiet"] { assert git.contains(f) }
 }
 
 priv fn unknown(text: str) -> Vec<str> {
@@ -152,18 +194,23 @@ test "random text never crashes the reader" (seed: u64, mut random: std.Tape) {
 }
 
 priv layer CannedGit(move listing: str): upkeep.Git {
-    fn run(repo: str, args: Vec<str>) -> str fails { upkeep.GitFailed } { listing.clone() }
+    fn run(repo: str, args: Vec<str>) -> str fails { upkeep.GitFailed } {
+        if args[0] == "rev-parse" { "/r\n" } else { listing.clone() }
+    }
 }
 
 priv layer CannedHelp: Help {
-    fn read(program: str, args: Vec<str>) -> str fails { std.sys.IoError } {
+    fn read(program: str, args: Vec<str>) -> HelpText fails { std.sys.IoError } {
         if program == "missing" { fail std.sys.io(.NotFound, program) }
-        if program == "silent" { "" } else { "$program ${std.text.join(args, " ")} --all" }
+        if program == "broken" { return HelpText { text: "no such flag ${std.text.join(args, " ")}", ok: false } }
+        // Prints its help, but fails all the same.
+        if program == "grumpy" { return HelpText { text: "use --all", ok: false } }
+        HelpText { text: if program == "silent" { "" } else { "$program ${std.text.join(args, " ")} --all" }, ok: true }
     }
 }
 
 priv fn args_for(command: str) -> Args {
-    Args { skip: ["old/"], command: if command.is_empty() { [] } else { [command.clone()] }, repo: .Some("/r") }
+    Args { skip: ["old/"], command: if command.is_empty() { [] } else { [command.clone()] }, repo: .Some("/r/old") }
 }
 
 test "checks a whole repo" {
@@ -185,6 +232,7 @@ test "asks for help the way it was told, and checks folders in the README only" 
     provide { std.sys.MemFs, CannedGit("README.md\0a/NOTES.md\0b/x\0c/x\0"), CannedHelp, std.sys.Stdio.Capture } {
         std.sys.Fs.make_dir_all("/r/a")?
         std.sys.write_text("/r/a/NOTES.md", "`a` `b`")?
+        assert read_known("tool=grumpy")?.flags.contains("--all")
         assert read_known("tool=x")?.flags.contains("--help")
         assert !read_known("tool=x -h")?.flags.contains("--help")
         assert read_known("tool=x -h")?.flags.contains("-h")
@@ -203,9 +251,16 @@ test "reads its command line" {
     assert a.repo == .Some("repo")
 }
 
+test "sees whether a help command worked" {
+    provide { std.sys.Host, Help.Live } {
+        assert Help.read("git", ["--version"])?.ok
+        assert !Help.read("git", ["no-such-command"])?.ok
+    }
+}
+
 test "refuses a command it can't use" {
     provide { std.sys.MemFs, CannedGit(""), CannedHelp, std.sys.Stdio.Capture } {
-        for bad in ["tool", "=x", "tool=", "tool=silent", "tool=missing"] {
+        for bad in ["tool", "=x", "tool=", "tool=silent", "tool=missing", "tool=broken", "tool=broken log --bogus"] {
             let refused = try { run(args_for(bad))?; false } catch {
                 Unusable { .. } => true,
                 _ => ?

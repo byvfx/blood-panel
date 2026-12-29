@@ -32,6 +32,21 @@ test "runs git and passes on what it says" {
     }
 }
 
+test "git isn't sent to another repo by the environment, and can't download" {
+    let patch = std.sys.EnvPatch.new().set("GIT_DIR", "/elsewhere")?.set("git_index_file", "/x")?.set("KEPT", "a=b")?
+    provide { std.sys.Env.Empty, std.sys.Env.Overlay(patch) } { assert clean_env() == ["KEPT=a=b"] }
+    provide { std.sys.Host, std.sys.Env.Overlay(std.sys.EnvPatch.new().set("GIT_DIR", "/elsewhere")?), Git.Live } {
+        let shown = Git.run(".", ["-c", "alias.shown=!echo [$$GIT_DIR] $$GIT_ALLOW_PROTOCOL", "shown"]) ?? "failed"
+        assert !shown.contains("elsewhere")
+        assert shown.contains("none")
+    }
+}
+
+test "knows a path in a cache folder" {
+    for p in ["node_modules/a.js", "a/__pycache__/", "a/.venv/b/c"] { assert in_cache(p) }
+    for p in ["data/", "node_modules", "src/venv/a", ""] { assert !in_cache(p) }
+}
+
 test "splits git output on NUL and drops the empty tail" {
     assert nul_split("a b\0c\nd\0") == ["a b", "c\nd"]
     assert nul_split("").is_empty()

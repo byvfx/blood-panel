@@ -2,7 +2,7 @@ namespace strays
 
 /// Finds files that shouldn't be in git.
 @derive(cli.Command)
-@cli.Command(name: "strays", version: "0.1.0", after_help: "Looks at the files git tracks, staged ones included, and reports build outputs, backups,\nsystem files, renders, names that look like secrets, ignored files and very large files.\nIt never changes the repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  strays\n  strays --allow \"tests/*.exr\" --max-mb 20 C:\\floki\n")
+@cli.Command(name: "strays", version: "0.1.0", after_help: "Looks at the files git tracks, staged ones included, and reports build outputs, backups,\nsystem files, renders, names that look like secrets, ignored files and very large files.\nIt never changes the repo. In a subfolder it still checks the whole repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  strays\n  strays --allow \"tests/*.exr\" --max-mb 20 C:\\floki\n")
 pub struct Args {
     @cli.Command(help: "Leave out files matching this pattern (repeatable); * is any text, and a pattern without / is a file name", value_name: "PATTERN")
     allow: Vec<str>,
@@ -26,14 +26,24 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, upkeep.Git } {
 }
 
 pub fn run(args: Args) -> u8 needs { std.sys.Stdio, upkeep.Git } fails { upkeep.GitFailed, std.sys.IoError } {
-    let repo = args.repo.clone() ?? "."
-    // The size in the index, so a Git LFS file counts as its small pointer.
-    let listing = upkeep.Git.run(repo, ["ls-files", "-z", "--format=%(objectsize) %(path)"])?
-    let files = parse_files(listing)
-    let ignored = upkeep.nul_split(upkeep.Git.run(repo, ["ls-files", "-z", "-ci", "--exclude-standard"])?)
+    let top = upkeep.top_folder(args.repo.clone() ?? ".")?
+    let files = list_files(top)?
+    let unknown: u64 = 0
+    for f in files { if f.size is .None { unknown += 1 } }
+    if unknown > 0 { std.sys.Stdio.eprintln("strays: the size of $unknown files is unknown, because git doesn't have all of them here") }
+    let ignored = upkeep.nul_split(upkeep.Git.run(top, ["ls-files", "-z", "-ci", "--exclude-standard"])?)
     let found = find_strays(files, ignored, args.allow, (args.max_mb ?? 5) * 1_000_000)
-    std.sys.Stdio.write_out(upkeep.report_json("strays", repo, [("checked", files.len())], found))?
+    std.sys.Stdio.write_out(upkeep.report_json("strays", top, [("checked", files.len()), ("size_unknown", unknown)], found))?
     if found.is_empty() { 0 } else { 1 }
+}
+
+/// Uses the sizes in the index, so a Git LFS file counts as its small pointer. In a partial clone git can't tell all
+/// sizes without downloading, which `upkeep.Git` forbids. Then only the names are checked.
+priv fn list_files(repo: str) -> Vec<File> needs { upkeep.Git } fails { upkeep.GitFailed } {
+    let listing = upkeep.Git.run(repo, ["ls-files", "-z", "--format=%(objectsize) %(path)"]) catch {
+        upkeep.GitFailed { .. } => return [File { path: p.clone(), size: .None } for p in upkeep.tracked_files(repo)?]
+    }
+    parse_files(listing)
 }
 
 /// Entries look like `1234 src/main.c`. A submodule has `-` for its size.
@@ -41,7 +51,7 @@ pub fn parse_files(listing: str) -> Vec<File> {
     let files: Vec<File> = []
     for entry in upkeep.nul_split(listing) {
         let pair = std.text.split_once(entry, " ") catch { NotFound { .. } => continue }
-        files.push(File { path: pair.after.clone(), size: std.num.parse_u64(pair.before) ?? 0 })
+        files.push(File { path: pair.after.clone(), size: .Some(std.num.parse_u64(pair.before) ?? 0) })
     }
     files
 }

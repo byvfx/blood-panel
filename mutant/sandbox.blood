@@ -8,7 +8,7 @@ const MARKER: str = "mutant-sandbox.txt"
 
 pub struct Sandbox { priv root: str, priv token: str }
 
-/// Makes a new folder in `base`, which must be an existing folder outside the repo.
+/// Makes a new folder in `base`, which must be an existing folder outside the repo. `original` is the repo's top folder.
 pub fn Sandbox.create(base: str, original: str, token: str) -> Sandbox needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     if base.trim().is_empty() { fail Refused { message: "no folder to make copies in" } }
     if token.is_empty() || !is_simple_name(token) { fail Refused { message: "bad sandbox name" } }
@@ -31,7 +31,8 @@ pub fn Sandbox.create(base: str, original: str, token: str) -> Sandbox needs { s
 /// The folder of one copy.
 pub fn Sandbox.copy_dir(s: Sandbox, copy: u64) -> str { std.path.join(s.root, "copy$copy") }
 
-/// Writes a file of a copy. `rel` is a path inside the repo, with `/` between folders.
+/// Writes a file of a copy. `rel` is a path inside the repo, with `/` between folders. A file that is replaced ends up at
+/// least two seconds newer, because Python runs old bytecode if the size and the second of the last change are the same.
 pub fn Sandbox.write(s: Sandbox, copy: u64, rel: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     s.check_marker()?
     if !is_safe_relative(rel) { fail Refused { message: "not a path inside a copy: $rel" } }
@@ -40,7 +41,14 @@ pub fn Sandbox.write(s: Sandbox, copy: u64, rel: str, bytes: Vec<u8>) needs { st
     std.sys.Fs.make_dir_all(folder)?
     // Follows links, in case one leads out of the sandbox.
     if !is_inside(std.sys.Fs.resolve(folder)?, s.root) { fail Refused { message: "$rel leads out of the copy" } }
+    let old: Option<i64> = if std.sys.Fs.exists(path)? { .Some(std.sys.Fs.stat(path)?.modified.ns) } else { .None }
     std.sys.Fs.write(path, bytes)?
+    if old is .Some(before) {
+        let newest = before + 2_000_000_000
+        if std.sys.Fs.stat(path)?.modified.ns < newest {
+            std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: newest } })?
+        }
+    }
 }
 
 /// Deletes the sandbox with everything in it.

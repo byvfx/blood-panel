@@ -7,7 +7,7 @@ priv fn state(branches: Vec<Branch>) -> State {
     let all: Vec<Branch> = [branch("main")]
     all.append_cloned(branches)
     State {
-        repo: "C:/r", base: "origin/main", base_commit: "tip", branches: all,
+        repo: "C:/r", base: "origin/main", base_commit: "tip", defaults: [], branches: all,
         worktrees: [Worktree { path: "C:/r", branch: .Some("main"), locked: false, prunable: false }], stashes: [],
     }
 }
@@ -56,7 +56,7 @@ test "leaves the base, the checked-out branch and new branches alone" {
 
 test "a merged worktree goes before its branch" {
     let s = state([Branch { merged: true, ..branch("done") }])
-    s.worktrees.push(Worktree { path: "C:/r wt", branch: .Some("done"), locked: false, prunable: false })
+    s.worktrees.push(Worktree { path: "C:/r wt", branch: .Some("done"), locked: false, prunable: false, ignored: .Some([]) })
     assert report(s) == [
         "merged_worktree C:/r wt git -C C:/r worktree remove 'C:/r wt'",
         "merged_branch done git -C C:/r branch -d done",
@@ -64,11 +64,53 @@ test "a merged worktree goes before its branch" {
     assert find_leftovers(s, NOW, 90)[1].message.contains("worktree first")
 }
 
+test "no command removes a worktree that holds ignored files" {
+    let s = state([Branch { merged: true, ..branch("done") }])
+    s.worktrees.push(Worktree { path: "w", branch: .Some("done"), locked: false, prunable: false, ignored: .Some([".env"]) })
+    assert report(s)[0] == "merged_worktree w none"
+    assert find_leftovers(s, NOW, 90)[0].message.contains("ignores: .env. Move")
+    s.worktrees[1].ignored = .Some(["1", "2", "3", "4", "5", "6", "7"])
+    assert find_leftovers(s, NOW, 90)[0].message.contains(": 1, 2, 3, 4, 5 and 2 more.")
+    s.worktrees[1].ignored = .Some(["1", "2", "3", "4", "5"])
+    assert find_leftovers(s, NOW, 90)[0].message.contains(": 1, 2, 3, 4, 5. Move")
+    // Git couldn't list them.
+    s.worktrees[1].ignored = .None
+    assert report(s)[0] == "merged_worktree w none"
+    assert find_leftovers(s, NOW, 90)[0].message.contains("couldn't be listed")
+}
+
+test "lists ignored files without caches" {
+    assert parse_ignored("!! .env\0!! a/node_modules/\0?? new.txt\0 M b\0!! data/\0") == [".env", "data/"]
+}
+
+test "never suggests deleting a lasting branch" {
+    for base in ["develop", "upstream/trunk", "refs/remotes/upstream/trunk", "release"] {
+        let names = ["main", "master", "develop", "trunk"]
+        let s = state([Branch { merged: true, time: 0, gone: true, ..branch(n) } for n in names])
+        s.base = base.clone()
+        s.defaults = ["trunk"]
+        s.worktrees[0].branch = .Some("elsewhere")
+        s.worktrees.push(Worktree { path: "w", branch: .Some("main"), locked: false, prunable: false, ignored: .Some([]) })
+        assert report(s) == []
+    }
+    let s = state([Branch { merged: true, ..branch("trunk") }, Branch { merged: true, ..branch("x") }])
+    s.base = "upstream/trunk"
+    assert report(s) == ["merged_branch x git -C C:/r branch -d x"]
+}
+
+test "reads the default branches of the remotes" {
+    let text = "refs/remotes/origin/HEAD\0refs/remotes/origin/a/b\nrefs/remotes/up/HEAD\0refs/remotes/up/dev\nrefs/remotes/x/HEAD\0\n"
+    assert parse_defaults(text) == ["a/b", "dev"]
+    assert parse_defaults("refs/remotes/origin/xxxx\0refs/remotes/origin/a\n") == []
+}
+
 test "leaves locked, detached and busy worktrees alone" {
     let s = state([Branch { merged: true, ..branch("done") }, Branch { time: 0, ..branch("busy") }])
     s.worktrees.push(Worktree { path: "a", branch: .Some("done"), locked: true, prunable: true })
     s.worktrees.push(Worktree { path: "b", branch: .None, locked: false, prunable: false })
     s.worktrees.push(Worktree { path: "c", branch: .Some("busy"), locked: false, prunable: false })
+    // A branch without commits isn't in the list of branches.
+    s.worktrees.push(Worktree { path: "d", branch: .Some("unborn"), locked: false, prunable: false })
     assert report(s) == ["merged_branch done git -C C:/r branch -d done"]
 }
 
@@ -130,7 +172,8 @@ priv layer CannedGit: upkeep.Git {
             fail upkeep.GitFailed { message: "" }
         }
         if args[0] == "rev-parse" { return "tip\n" }
-        if args[0] == "worktree" { return "worktree /r\0branch refs/heads/master\0\0" }
+        if args[0] == "worktree" { return "worktree /r\0branch refs/heads/master\0\0worktree /wt\0branch refs/heads/done\0\0" }
+        if args[0] == "status" { return if repo == "/wt" { "!! .env\0" } else { "" } }
         if args[0] == "stash" { return "stash@{0}\099999999999\0new\n" }
         if args[1].starts_with("--merged") { return "refs/heads/master\nrefs/heads/done\n" }
         "refs/heads/master\0tip\0\00\nrefs/heads/done\0old\0\00\n"
@@ -141,7 +184,9 @@ test "falls back to master and reports through run" {
     provide { CannedGit, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
         assert run(Args { base: .None, days: .None, repo: .Some("/r") })? == 1
         let out = std.sys.Stdio.Capture.stdout_text()?
-        assert out.contains("\"checked\":4,\"findings\":[{\"code\":\"merged_branch\",\"path\":\"done\",")
+        assert out.contains("\"checked\":5,\"findings\":[{\"code\":\"merged_worktree\",\"path\":\"/wt\",")
+        assert out.contains("git ignores: .env.")
+        assert !out.contains("worktree remove")
         assert out.contains("Every commit is in master.")
     }
 }

@@ -26,11 +26,42 @@ test "tells characters from lifetimes" {
 test "copes with quotes at the end of a file" {
     assert breaks("a.rs", "'") == []
     assert breaks("a.rs", "a == b '\\") == ["1 ==>!="]
+    assert breaks("a.rs", "x('\\u{1F600}', '\"') == b") == ["1 ==>!="]
+    assert breaks("a.rs", "fn f<'a>() { a == b; 'c' }") == ["1 ==>!="]
     assert breaks("a.py", "a == b \"\"\"") == ["1 ==>!="]
 }
 
-test "stops at Rust's unit tests" {
+test "skips only the Rust items that are for tests" {
     assert breaks("a.rs", "a == b\n#[cfg(test)]\nmod tests { a == b }") == ["1 ==>!="]
+    assert breaks("a.rs", "#[cfg(test)]\nuse x::{y, z};\nfn f() { a == b }") == ["3 ==>!="]
+    assert breaks("a.rs", "#[cfg(test)]\nmod tests;\na == b") == ["3 ==>!="]
+    let tests = "#[cfg(test)]\n#[allow(x)]\nfn t<A, B>(x: [u8; 3]) { let s = \"}\"; if a == b { true } }\n"
+    assert breaks("a.rs", "${tests}a == b") == ["4 ==>!="]
+    assert breaks("a.rs", "#[cfg(test)]\nfn t() { if x { } a == b }\nb == c") == ["3 ==>!="]
+    // A field ends with what it is in.
+    assert breaks("a.rs", "struct S { #[cfg(test)] a: bool }\na == b") == ["2 ==>!="]
+    assert breaks("a.rs", "#[cfg(test)]\nfn t() { a == b") == []
+}
+
+test "a lone quote hides only its own line in scripts and Python" {
+    assert breaks("a.tsx", "<p>don't</p>;\nif (a == b) f('x');\nif (a == c) g();") == ["2 ==>!=", "3 ==>!="]
+    assert breaks("a.js", "x.match(/\"/);\na == b") == ["2 ==>!="]
+    assert breaks("a.py", "# fine\nx = '\na == b") == ["3 ==>!="]
+    // A backslash carries the string over to the next line.
+    for end in ["\n", "\r\n"] { assert breaks("a.js", "s = 'x \\${end} a == b';\na == b") == ["3 ==>!="] }
+    assert breaks("a.js", "s = 'it\\'s a == b' + 'c") == ["1 +>-"]
+    // Rust strings may span lines.
+    assert breaks("a.rs", "\"x\n a == b\"") == []
+}
+
+test "a backslash means nothing in a raw string" {
+    assert breaks("a.rs", "let p = r\"C:\\\"; a == b") == ["1 ==>!="]
+    assert breaks("a.rs", "br#\"x\" == \"\"# == b") == ["1 ==>!="]
+    assert breaks("a.rs", "r#type == b; r\"open == ") == ["1 ==>!="]
+    assert breaks("a.rs", "cr#\"x\" == \"\"# == b") == ["1 ==>!="]
+    // In `var"` the r is part of a name, so the backslash counts.
+    assert breaks("a.rs", "var\"\\\" == \"\n == b") == ["2 ==>!="]
+    assert breaks("a.rs", "a == r#") == ["1 ==>!="]
 }
 
 test "breaks source files but not tests" {
@@ -118,6 +149,22 @@ test "never uses a folder that already exists" {
     }
 }
 
+test "a replaced file is always seconds newer" {
+    provide { std.sys.Host } {
+        let base = std.r#test.TempDir.with_prefix("mutant-test")?
+        defer base.close_quiet()
+        for d in ["repo", "work"] { std.sys.Fs.create_dir(std.path.join(base.path(), d))? }
+        let s = Sandbox.create(std.path.join(base.path(), "work"), std.path.join(base.path(), "repo"), "1")?
+        let last: i64 = 0
+        for text in ["a == b", "a != b", "a == b", "a != b"] {
+            s.write(0, "a.py", std.bytes.of_str(text))?
+            let now = std.sys.Fs.stat(std.path.join(s.copy_dir(0), "a.py"))?.modified.ns / 1_000_000_000
+            assert last == 0 || now >= last + 2
+            last = now
+        }
+    }
+}
+
 test "refuses to write or delete once the marker is gone" {
     provide { std.sys.MemFs } {
         for d in ["/repo", "/work"] { std.sys.Fs.make_dir_all(d)? }
@@ -136,13 +183,15 @@ test "refuses to write or delete once the marker is gone" {
 }
 
 priv layer CannedGit: upkeep.Git {
-    fn run(repo: str, args: Vec<str>) -> str fails { upkeep.GitFailed } { "src/a.rs\0tests/t.rs\0gone.rs\0" }
+    fn run(repo: str, args: Vec<str>) -> str fails { upkeep.GitFailed } {
+        if args[0] == "rev-parse" { "/repo\n" } else if repo == "/repo/src" { "a.rs\0" } else { "src/a.rs\0tests/t.rs\0gone.rs\0" }
+    }
 }
 
 /// Stands in for a real project. Its test notices a changed `==`, hangs on a changed `&&` and misses everything else.
 /// Its build fails on a changed `+`.
 priv layer FakeProject: Commands needs { std.sys.Fs } {
-    fn run(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output fails { std.sys.IoError } {
+    fn run(words: Vec<str>, folder: str, timeout_ms: u64, env: Vec<str>) -> std.sys.Output fails { std.sys.IoError } {
         let code = std.sys.Fs.read_text(std.path.join(folder, "src/a.rs")) ?? ""
         let hangs = words[0] == "test" && !code.contains("&&")
         let fails_now = (words[0] == "test" && !code.contains("==")) || (words[0] == "build" && !code.contains("+")) || words[0] == "broken"
@@ -175,6 +224,41 @@ test "sorts changes by what the project notices, for any number of copies" {
     }
 }
 
+test "keeps the copies out of the whole repo when only a folder is checked" {
+    provide { std.sys.MemFs, CannedGit, FakeProject, std.tasks.PoolTasks, std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.Stdio.Capture } {
+        make_repo()?
+        let in_repo = Args { repo: .Some("/repo/src"), work: .Some("/repo/tests"), ..args("test", 1) }
+        let message = try { run(in_repo)?; "" } catch { Refused { message } => message, _ => ? }
+        assert message.contains("inside the repo")
+    }
+}
+
+test "isn't clean when nothing got past the build" {
+    provide { std.sys.MemFs, CannedGit, FakeProject, std.tasks.PoolTasks, std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.Stdio.Capture } {
+        make_repo()?
+        std.sys.write_text("/repo/src/a.rs", "// == &&\nz + 1\n")?
+        let message = try { run(args("test", 1))?; "" } catch { Failure { message } => message, _ => ? }
+        assert message.contains("none of the 1 changes")
+        assert std.sys.Fs.list("/work")?.is_empty()
+    }
+}
+
+/// Fails if it is told about another repo.
+priv layer EnvCheck: Commands {
+    fn run(words: Vec<str>, folder: str, timeout_ms: u64, env: Vec<str>) -> std.sys.Output fails { std.sys.IoError } {
+        let ok = env == ["KEPT=1"]
+        std.sys.Output { status: .Code { code: if ok { 0u8 } else { 1u8 } }, stdout: "", stderr: "" }
+    }
+}
+
+test "tests aren't sent to the real repo by the environment" {
+    let patch = std.sys.EnvPatch.new().set("GIT_DIR", "/repo/.git")?.set("KEPT", "1")?
+    provide { std.sys.MemFs, CannedGit, EnvCheck, std.tasks.PoolTasks, std.sys.Clock.Fixed, std.sys.Env.Empty, std.sys.Env.Overlay(patch), std.sys.Stdio.Capture } {
+        make_repo()?
+        assert run(args("test", 1))? == 1
+    }
+}
+
 test "reads its command line" {
     let a = cli.parse<Args>(["--test", "cargo test", "--only", "a", "--limit", "5", "--jobs", "2", "repo"])?
     assert a.r#test == "cargo test"
@@ -187,7 +271,7 @@ test "reads its command line" {
 
 /// Takes 4 seconds each time, and hangs unless it gets 10 seconds plus 5 times what the build and the tests took.
 priv layer SlowProject: Commands {
-    fn run(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output fails { std.sys.IoError } {
+    fn run(words: Vec<str>, folder: str, timeout_ms: u64, env: Vec<str>) -> std.sys.Output fails { std.sys.IoError } {
         let hangs = timeout_ms != 50_000 && timeout_ms != FIRST_RUN_MS
         std.sys.Output { status: .Code { code: 0u8 }, stdout: "", stderr: "", timed_out: hangs, elapsed_ms: 4000 }
     }
@@ -215,7 +299,7 @@ test "shows the last 15 lines of a failure" {
 
 test "a command that hangs is stopped" {
     provide { std.sys.Host, Commands.Live } {
-        let out = Commands.run(["ping", "-n", "30", "127.0.0.1"], ".", 300)?
+        let out = Commands.run(["ping", "-n", "30", "127.0.0.1"], ".", 300, upkeep.clean_env())?
         assert out.timed_out
     }
 }
@@ -232,7 +316,7 @@ test "stops when the tests already fail, and still cleans up" {
 
 /// A test command that edits the repo itself.
 priv layer Vandal: Commands needs { std.sys.Fs } {
-    fn run(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output fails { std.sys.IoError } {
+    fn run(words: Vec<str>, folder: str, timeout_ms: u64, env: Vec<str>) -> std.sys.Output fails { std.sys.IoError } {
         std.sys.write_text("/repo/tests/t.rs", "changed")?
         std.sys.Output { status: .Code { code: 0u8 }, stdout: "", stderr: "" }
     }

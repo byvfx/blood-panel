@@ -2,6 +2,6 @@
 Package {
     name: "branchsweep"
     entry: "branchsweep.main"
-    deps: [Dep { name: "upkeep", caps: [.Process] }]
+    deps: [Dep { name: "upkeep", caps: [.Env, .Process] }]
     caps: [.Clock, .Env, .Process, .Stdio]
 }

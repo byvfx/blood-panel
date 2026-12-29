@@ -22,20 +22,23 @@ pub struct Plan {
     /// Runs before the tests. If it fails, the breakage doesn't count.
     pub build: Vec<str>,
     pub jobs: u64,
+    /// The environment for both commands, as `NAME=value`.
+    pub env: Vec<str>,
 }
 
 pub struct Failure { pub message: str }
 
 /// Runs a command in a folder.
 pub shareable service Commands default Commands.Live {
-    fn run(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output fails { std.sys.IoError };
+    fn run(words: Vec<str>, folder: str, timeout_ms: u64, env: Vec<str>) -> std.sys.Output fails { std.sys.IoError };
 }
 
 pub layer Commands.Live: Commands needs { std.sys.Process } {
-    fn run(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output fails { std.sys.IoError } {
+    fn run(words: Vec<str>, folder: str, timeout_ms: u64, env: Vec<str>) -> std.sys.Output fails { std.sys.IoError } {
         let cmd = std.sys.command(words[0])
         for i in 1..words.len() { std.sys.arg(mut cmd, words[i]) }
         std.sys.in_dir(mut cmd, folder)
+        cmd.env = .Some(env.clone())
         std.sys.timeout(mut cmd, timeout_ms * 1_000_000)
         std.sys.Process.run_status(cmd) catch {
             // On Windows a timeout arrives as an error, not as `timed_out`.
@@ -71,7 +74,7 @@ priv fn run_copy(p: Plan, s: Sandbox, copy: u64) -> Vec<Outcome> needs { std.sys
     let limit = 10_000u64
     for words in [p.build.clone(), p.tests.clone()] {
         if words.is_empty() { continue }
-        let out = command(words, folder, FIRST_RUN_MS)?
+        let out = command(p, words, folder, FIRST_RUN_MS)?
         if !passed(out) {
             fail Failure { message: "`${std.text.join(words, " ")}` fails before anything is broken:\n${tail(out)}" }
         }
@@ -92,8 +95,8 @@ priv fn run_copy(p: Plan, s: Sandbox, copy: u64) -> Vec<Outcome> needs { std.sys
 }
 
 priv fn judge(p: Plan, folder: str, limit: u64) -> Outcome needs { Commands } fails { Failure } {
-    if !p.build.is_empty() && !passed(command(p.build, folder, limit)?) { return .Invalid }
-    let out = command(p.tests, folder, limit)?
+    if !p.build.is_empty() && !passed(command(p, p.build, folder, limit)?) { return .Invalid }
+    let out = command(p, p.tests, folder, limit)?
     if out.timed_out { .TimedOut } else if passed(out) { .Survived } else { .Caught }
 }
 
@@ -101,8 +104,8 @@ priv fn passed(o: std.sys.Output) -> bool {
     !o.timed_out && (if o.status is .Code { code } { code == 0 } else { false })
 }
 
-priv fn command(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output needs { Commands } fails { Failure } {
-    Commands.run(words, folder, timeout_ms) catch {
+priv fn command(p: Plan, words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output needs { Commands } fails { Failure } {
+    Commands.run(words, folder, timeout_ms, p.env) catch {
         std.sys.IoError { kind, .. } => fail Failure { message: "could not run ${words[0]}: $kind" }
     }
 }

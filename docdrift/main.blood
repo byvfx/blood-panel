@@ -2,7 +2,7 @@ namespace docdrift
 
 /// Finds docs that no longer match the repo.
 @derive(cli.Command)
-@cli.Command(name: "docdrift", version: "0.1.0", after_help: "Checks the Markdown files git tracks:\n  broken_link          a link to a file or folder that git doesn't track\n  unmentioned_folder   a top folder missing from a README that names most of them\n  unknown_flag         a command with a flag that its own help doesn't mention\n\nFlags are checked only for commands you name with --command, because docdrift has to run them.\n--command NAME=PROGRAM runs PROGRAM --help. With arguments, PROGRAM is run exactly as given.\n\nIt never changes the repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  docdrift\n  docdrift --skip \"docs/archive/*\" --command exrpeek=./exrpeek.exe\n  docdrift --command \"blood test=blood test -h\" C:\\blood-tests\n")
+@cli.Command(name: "docdrift", version: "0.1.0", after_help: "Checks the Markdown files git tracks:\n  broken_link          a link to a file or folder that git doesn't track\n  unmentioned_folder   a top folder missing from a README that names most of them\n  unknown_flag         a command with a flag that its own help doesn't mention\n\nFlags are checked only for commands you name with --command, because docdrift has to run them.\n--command NAME=PROGRAM runs PROGRAM --help. With arguments, PROGRAM is run exactly as given.\n\nIt never changes the repo. In a subfolder it still checks the whole repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  docdrift\n  docdrift --skip \"docs/archive/*\" --command exrpeek=./exrpeek.exe\n  docdrift --command \"blood test=blood test -h\" C:\\blood-tests\n")
 pub struct Args {
     @cli.Command(help: "Leave out docs matching this pattern (repeatable); * is any text, and a pattern without / is a file name", value_name: "PATTERN")
     skip: Vec<str>,
@@ -15,18 +15,22 @@ pub struct Args {
 /// The reason nothing could be checked.
 pub struct Unusable { pub message: str }
 
+/// What a command printed, and whether it ended with exit code 0.
+pub struct HelpText { pub text: str, pub ok: bool }
+
 /// Gets a command's help text by running it.
 pub service Help default Help.Live {
-    fn read(program: str, args: Vec<str>) -> str fails { std.sys.IoError };
+    fn read(program: str, args: Vec<str>) -> HelpText fails { std.sys.IoError };
 }
 
 pub layer Help.Live: Help needs { std.sys.Process } {
-    fn read(program: str, args: Vec<str>) -> str fails { std.sys.IoError } {
+    fn read(program: str, args: Vec<str>) -> HelpText fails { std.sys.IoError } {
         let cmd = std.sys.command(program)
         for a in args { std.sys.arg(mut cmd, a) }
         std.sys.timeout(mut cmd, 20_000_000_000)
         let out = std.sys.Process.run_status(cmd)?
-        "${out.stdout}\n${out.stderr}"
+        let ok = if out.status is .Code { code } { code == 0 } else { false }
+        HelpText { text: "${out.stdout}\n${out.stderr}", ok: ok }
     }
 }
 
@@ -51,7 +55,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, upkeep.Git, 
 }
 
 pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio, upkeep.Git, Help } fails { upkeep.GitFailed, Unusable, std.sys.IoError } {
-    let repo = args.repo.clone() ?? "."
+    let repo = upkeep.top_folder(args.repo.clone() ?? ".")?
     let known = [read_known(c)? for c in args.command]
     let files = upkeep.tracked_files(repo)?
     let tree = Tree.new(files)
@@ -89,7 +93,17 @@ priv fn read_known(spec: str) -> Known needs { Help } fails { Unusable } {
     let help = Help.read(program[0], args) catch {
         std.sys.IoError { kind, .. } => fail Unusable { message: "could not run ${program[0]} for its help: $kind" }
     }
-    let flags = flags_in(help)
+    let flags = flags_in(help.text)
+    // Some programs print their help and still fail. An error message only repeats the flags it was given.
+    if !help.ok && !names_more(flags, flags_in(std.text.join(args, " "))) {
+        fail Unusable { message: "could not get the help of ${pair.before}: ${help.text.trim()}" }
+    }
     if flags.len() == 0 { fail Unusable { message: "the help of ${pair.before} mentions no flags" } }
     Known { words: words, flags: flags }
+}
+
+/// Whether `flags` has any that isn't in `given`.
+priv fn names_more(flags: Set<str>, given: Set<str>) -> bool {
+    for f in flags.items_view() { if !given.contains(f) { return true } }
+    false
 }

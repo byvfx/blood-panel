@@ -6,21 +6,31 @@ pub struct Known { pub words: Vec<str>, pub flags: Set<str> }
 
 const ALWAYS: Vec<str> = ["--help", "-h", "--version", "-V"]
 
-/// Every `--long` and `-s` flag a help text mentions.
+/// Every `--long` and `-s` flag a help text mentions. Git's `--[no-]all` stands for `--all` and `--no-all`.
 pub fn flags_in(help: str) -> Set<str> {
     let flags: Set<str> = Set.new()
     let i: u64 = 0
     while i < help.len() {
         if help.byte(i) == '-' && (i == 0 || !is_name_byte(help.byte(i - 1))) {
-            let end = i
+            let either = has_at(help, i, "--[no-]")
+            let start = if either { i + 7 } else { i }
+            let end = start
             while end < help.len() && is_name_byte(help.byte(end)) { end += 1 }
-            let _ = flags.insert(help[i..end].clone())
+            let name = help[start..end].clone()
+            let _ = flags.insert(if either { "--$name" } else { name.clone() })
+            if either { let _ = flags.insert("--no-$name") }
             i = end
         } else {
             i += 1
         }
     }
     flags
+}
+
+priv fn has_at(s: str, at: u64, what: str) -> bool {
+    if at + what.len() > s.len() { return false }
+    for k in 0..what.len() { if s.byte(at + k) != what.byte(k) { return false } }
+    true
 }
 
 pub fn check_flags(doc_path: str, snippets: Vec<Snippet>, known: Vec<Known>) -> Vec<upkeep.Finding> {

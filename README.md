@@ -53,7 +53,8 @@ Exit codes: 0 every file is `ok`, `valid` and not incomplete; 1 at least one is 
 
 `strays`, `docdrift`, `branchsweep` and `mutant` work on any git repo. They only report: none of them edits or deletes
 anything in the repo. Each prints one JSON object with a `findings` list, and exits with 0 for clean, 1 for findings and
-2 if it could not check. `--help` lists every option.
+2 if it could not check. `--help` lists every option. They ignore `GIT_DIR` and similar variables, which git sets in
+hooks, and they never let git download anything.
 
 ```powershell
 strays --allow "tests/*.exr" C:\floki
@@ -64,12 +65,14 @@ mutant --test "blood test --engine native" --build "blood check" --only "exr/"
 
 - **`strays`** reports build outputs, backups, system files, renders, names that suggest secrets, tracked files that
   `.gitignore` leaves out, and files over 5 MB. It goes by names and sizes and never looks inside a file, so it can't find
-  a password in ordinary code.
+  a password in ordinary code. In a partial clone it may not know the sizes. `size_unknown` counts those files.
 - **`docdrift`** reports links to files git doesn't track, and folders missing from a README that lists most of them. It
   checks a command's flags only if you name it with `--command`, because it has to run the command to read its help. It
-  doesn't check web links or `#section` links.
+  doesn't check web links or `#section` links. Like `strays`, it checks the whole repo even from a subfolder.
 - **`branchsweep`** gives a git command with most findings, for you to run. Only fully merged branches get a delete
-  command. Run `git fetch --prune` first, because it goes by what git knows locally.
+  command, and never `main`, `master`, `develop` or a remote's default branch. `git worktree remove` deletes ignored
+  files such as `.env` without asking, so a worktree that holds any, apart from caches, gets a warning and no command. Run
+  `git fetch --prune` first, because `branchsweep` goes by what git knows locally.
 - **`mutant`** makes changes such as `==` to `!=`, one at a time, and runs the tests after each. A change that no test
   notices means a missing test, or a change that makes no difference, so look at each one. It works in temporary copies
   outside the repo, refuses any other place, and compares checksums to prove that the repo didn't change. It can't stop

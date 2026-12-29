@@ -10,10 +10,40 @@ pub fn read_state(repo: str, base: Option<str>) -> State needs { upkeep.Git } fa
     ])?
     let worktrees = upkeep.Git.run(repo, ["worktree", "list", "--porcelain", "-z"])?
     let stashes = upkeep.Git.run(repo, ["stash", "list", "--format=%gd%x00%ct%x00%gs"])?
-    State {
-        repo: repo.clone(), base: base_name, base_commit: base_commit,
+    let heads = upkeep.Git.run(repo, ["for-each-ref", "--format=%(refname)%00%(symref)", "refs/remotes/*/HEAD"])?
+    let state = State {
+        repo: repo.clone(), base: base_name, base_commit: base_commit, defaults: parse_defaults(heads),
         branches: parse_branches(branches, merged), worktrees: parse_worktrees(worktrees), stashes: parse_stashes(stashes),
     }
+    for i in 1..std.num.max(state.worktrees.len(), 1) {
+        let w = state.worktrees[i].clone()
+        if w.locked || w.prunable { continue }
+        if w.branch is .Some(name) && merged_branch(state, name) { state.worktrees[i].ignored = ignored_files(w.path) }
+    }
+    state
+}
+
+/// What git ignores in a worktree, apart from caches. `.None` if git can't say.
+priv fn ignored_files(folder: str) -> Option<Vec<str>> needs { upkeep.Git } {
+    let text = upkeep.Git.run(folder, ["status", "--porcelain", "-z", "--ignored"]) catch { upkeep.GitFailed { .. } => return .None }
+    .Some(parse_ignored(text))
+}
+
+/// Entries look like `!! logs/`.
+pub fn parse_ignored(text: str) -> Vec<str> {
+    [e[3..e.len()].clone() for e in upkeep.nul_split(text) if e.starts_with("!! ") && !upkeep.in_cache(e[3..e.len()])]
+}
+
+/// Each line has a remote's HEAD and the branch it stands for, such as `refs/remotes/origin/main`.
+pub fn parse_defaults(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let f = line.split("\0")
+        if f.len() != 2 || !f[0].ends_with("/HEAD") { continue }
+        let remote = f[0][0..f[0].len() - 4].clone()
+        if f[1].starts_with(remote) { out.push(f[1][remote.len()..f[1].len()].clone()) }
+    }
+    out
 }
 
 /// The remote's default branch, or a local main or master.

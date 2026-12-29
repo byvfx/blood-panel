@@ -19,6 +19,15 @@ pub fn file_name(path: str) -> str {
     parts[parts.len() - 1].clone()
 }
 
+const CACHES: Vec<str> = ["node_modules", "__pycache__", ".blood", ".blood-db", ".venv", ".pytest_cache", ".mypy_cache", ".ruff_cache"]
+
+/// Whether a path is in a folder that a tool fills and can fill again. A folder's own path ends in `/`.
+pub fn in_cache(path: str) -> bool {
+    let parts = std.text.lower(path).split("/")
+    for i in 0..parts.len() - 1 { if CACHES.contains(parts[i]) { return true } }
+    false
+}
+
 priv fn wildcard(pattern: str, text: str) -> bool {
     let p: u64 = 0
     let t: u64 = 0

@@ -9,7 +9,9 @@ import hashlib, json, os, pathlib, shutil, stat, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 
 EXES = pathlib.Path(sys.argv[1]).resolve()
-ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+# In a git hook, variables such as GIT_DIR would send every git command here to the real repo.
+ENV = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_") and k.upper() != "PYTHONDONTWRITEBYTECODE"}
+ENV.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
 ENV.update({f"GIT_{who}_{what}": value for who in ("AUTHOR", "COMMITTER") for what, value in (("NAME", "t"), ("EMAIL", "t@example.com"))})
 checks = []
 
@@ -67,6 +69,18 @@ def strays(base):
     check("strays finds what was planted", code == 1 and found(report) == want, (code, report))
     code, report, _ = run("strays", repo, *sum((["--allow", p] for p in (".env", "*.bak", "target/", "*.exr", "*.log")), []))
     check("strays is quiet when everything is allowed", code == 0 and report["clean"], report)
+    code, report, _ = run("strays", repo / "a b", "--max-mb", "1")
+    check("strays checks the whole repo from a subfolder", code == 1 and found(report) == want, report)
+    other = make_repo(base, "other", {"a": "x"})
+    code, report, _ = run("strays", repo, "--max-mb", "1", env={**ENV, "GIT_DIR": str(other / ".git")})
+    check("strays checks the repo it was given, whatever GIT_DIR says", code == 1 and found(report) == want, report)
+    git(repo, "config", "uploadpack.allowFilter", "true")
+    partial = base / "partial"
+    subprocess.run(["git", "clone", "-q", "--no-checkout", "--filter=blob:none", repo.as_uri(), str(partial)], env=ENV, check=True, capture_output=True)
+    git(partial, "read-tree", "HEAD")
+    # `run` checks that nothing was downloaded into .git.
+    code, report, err = run("strays", partial)
+    check("strays names what it can in a partial clone", code == 1 and report["size_unknown"] == report["checked"] and ("secret_name", "a b/.env") in found(report), report or err)
 
 
 def docdrift(base):
@@ -80,6 +94,13 @@ def docdrift(base):
     put(repo, {"README.md": "[a](docs/a%20b.md)\n`src/`, `docs`, `extra`\n`strays --allow x`\n"})
     code, report, _ = run("docdrift", repo, *known)
     check("docdrift is quiet once it is fixed", code == 0, report)
+    put(repo, {"README.md": "`src/`, `docs`, `extra`\n> ```\n> [a](gone)\n> ```\n\n    [b](gone)\n\ntext <!-- [c](gone) -->\n`git commit --quiet --no-edit`\n"})
+    code, report, err = run("docdrift", repo, "--command", "git commit=git commit -h")
+    check("docdrift skips examples and knows git's flags", code == 0, report or err)
+    code, report, err = run("docdrift", repo, "--command", "git commit=git log --bogus")
+    check("docdrift doesn't take an error for help", code == 2 and "--bogus" in err, (code, report, err))
+    code, report, _ = run("docdrift", repo / "docs")
+    check("docdrift checks the whole repo from a subfolder", code == 0 and report["checked"] == 2, report)
 
 
 def branchsweep(base):
@@ -128,6 +149,18 @@ def branchsweep(base):
     left = set(git(plain, "branch", "--format=%(refname:short)").split())
     check("the commands deleted only merged branches", left == {"main", "fresh", "squashed", "ancient", "busy"}, left)
     check("the stash is still there", "stash@{0}" in git(plain, "stash", "list"))
+    flow = make_repo(base, "flow", {"a": "1", ".gitignore": ".env\nnode_modules/\n"})
+    for name in ("caches", "secrets"):
+        git(flow, "branch", name)
+        git(flow, "worktree", "add", "-q", str(base / name), name)
+        put(base / name, {"node_modules/x": "x"})
+    put(base / "secrets", {".env": "the only copy"})
+    git(flow, "switch", "-q", "-c", "develop")
+    git(flow, "commit", "-q", "--allow-empty", "-m", "work")
+    code, report, err = run("branchsweep", flow, "--base", "develop")
+    check("branchsweep never suggests deleting main", code == 1 and "main" not in [f["path"] for f in report["findings"]], report or err)
+    removes = {pathlib.Path(f["path"]).name: "command" in f for f in report["findings"] if f["code"] == "merged_worktree"}
+    check("branchsweep doesn't offer to delete an ignored .env", removes == {"caches": True, "secrets": False}, report)
 
 
 def force(remove, path, _):
@@ -155,7 +188,8 @@ def mutant(base):
     put(repo, {"secret.txt": "ignored files stay out of the copies"})
     work = base / "work"
     work.mkdir()
-    python = f"{pathlib.Path(sys.executable).as_posix()} -B"
+    # Without -B, because Python's cached bytecode must not hide a change either.
+    python = pathlib.Path(sys.executable).as_posix()
     test = ["--test", f"{python} test_calc.py", "--work", str(work)]
     if " " in sys.executable:
         sys.exit("run this with a Python whose path has no spaces")
@@ -164,6 +198,15 @@ def mutant(base):
     if not report:
         return
     survivors = [(f["line"], f["message"]) for f in report["findings"]]
+    code2, one_copy, _ = run("mutant", repo, *test, "--jobs", "1")
+    check("mutant gives the same answer with one copy", one_copy and one_copy["findings"] == report["findings"], (report, one_copy))
+    marker = "import os, sys\nsys.exit(any(k in os.environ for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE')))\n"
+    hooked = make_repo(base, "hooked", {"a.py": "x = 1 == 1\n", "test_a.py": marker})
+    outside = {"GIT_DIR": str(repo / ".git"), "GIT_WORK_TREE": str(repo), "GIT_INDEX_FILE": str(repo / ".git" / "index")}
+    code2, hidden, err2 = run("mutant", hooked, "--test", f"{python} test_a.py", "--work", str(work), env={**ENV, **outside})
+    check("mutant doesn't send tests to another repo", code2 == 1 and hidden["possible"] == 1, (hidden, err2))
+    code2, _, err2 = run("mutant", repo, "--test", "cmd /c exit 0", "--build", f"{python} -c import(calc)", "--work", str(work))
+    check("mutant stops when the build already fails", code2 == 2 and "before anything is broken" in err2, err2)
     # Worked out by hand: the test never uses a total of exactly 50, and `n != -1` can't matter from 3 down.
     check("mutant finds the weak spots", code == 1 and any(line == 3 for line, _ in survivors), (report, err))
     check("mutant sees a loop that never ends", report and report["timed_out"] >= 1, report)
@@ -191,6 +234,9 @@ def mutant(base):
         code, _, err = run("mutant", repo, "--test", "cmd /c exit 0", "--work", str(place))
         check(f"mutant refuses copies in the repo ({pathlib.Path(place).name})", code == 2 and "inside the repo" in err and not any(inside.iterdir()), (code, err))
     os.rmdir(link)
+    put(repo, {"sub/b.py": "x = 1 == 1\n"})
+    code, _, err = run("mutant", inside, "--test", "cmd /c exit 0", "--work", str(repo))
+    check("mutant refuses copies in the repo when it checks a subfolder", code == 2 and "inside the repo" in err, (code, err))
 
 
 def main():
