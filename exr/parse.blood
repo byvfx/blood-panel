@@ -1,0 +1,218 @@
+/// Reads the magic number, version and attributes. Every length is checked before it is used.
+namespace exr
+
+pub const MAX_PARTS: u64 = 4096
+pub const MAX_ATTRIBUTES: u64 = 65536
+const MAX_NAME: u64 = 255
+
+const FLAG_TILED: u32 = 0x200
+const FLAG_LONG_NAMES: u32 = 0x400
+const FLAG_DEEP: u32 = 0x800
+const FLAG_MULTIPART: u32 = 0x1000
+
+/// Reads the header at the start of `bytes`, which may hold only the first part of a file.
+pub fn parse(bytes: [u8]) -> Header fails { Error } {
+    let magic: [u8; 4] = [0x76, 0x2f, 0x31, 0x01]
+    let seen = std.num.min(bytes.len(), 4)
+    if bytes[0..seen] != magic[0..seen] { fail .NotExr }
+
+    let r = std.bytes.Reader.new(bytes)
+    let _ = need(r.skip(4))?
+    let word = need(r.u32_le())?
+    let version = word & 0xff
+    if version != 2 { fail .UnsupportedVersion { version } }
+
+    let problems: Vec<Problem> = []
+    let known = FLAG_TILED | FLAG_LONG_NAMES | FLAG_DEEP | FLAG_MULTIPART
+    let extra = (word & 0xffff_ff00) & ~known
+    if extra != 0 {
+        problems.push(Problem {
+            code: "unknown_version_flags", severity: .Error, part: .None,
+            message: "The version field sets flag bits this reader doesn't know: $extra.",
+        })
+    }
+
+    let multipart = word & FLAG_MULTIPART != 0
+    let parts: Vec<Part> = []
+    let total: u64 = 0
+    while true {
+        if multipart && need(r.peek_u8())? == 0 {
+            let _ = need(r.skip(1))?
+            break
+        }
+        if parts.len() == MAX_PARTS { fail .TooMany { what: "parts", limit: MAX_PARTS } }
+        let index = parts.len()
+        let attributes = read_attributes(bytes, mut r, index, mut total, mut problems)?
+        if word & FLAG_LONG_NAMES == 0 { check_short_names(attributes, index, mut problems) }
+        parts.push(Part { attributes, storage: .Unknown, chunks: .None })
+        if !multipart { break }
+    }
+    if parts.is_empty() { fail .Malformed { at: r.pos(), reason: "a multipart file with no parts" } }
+
+    for i in 0..parts.len() {
+        parts[i].storage = storage_of(parts[i], word)
+        validate(parts[i], i, multipart, mut problems)
+        let counted = chunk_count(parts[i], i, multipart, mut problems)
+        parts[i].chunks = counted
+    }
+    if multipart { check_part_names(parts, mut problems) }
+    Header { version, multipart, parts, size: r.pos(), problems }
+}
+
+priv fn need<T>(move o: Option<T>) -> T fails { Error } {
+    match move o { .Some(v) => v, .None => fail .NeedMore }
+}
+
+priv fn read_attributes(
+    bytes: [u8], mut r: std.bytes.Reader, part: u64, mut total: u64, mut problems: Vec<Problem>,
+) -> Vec<Attribute> fails { Error } {
+    let found: Vec<Attribute> = []
+    while true {
+        if need(r.peek_u8())? == 0 {
+            let _ = need(r.skip(1))?
+            break
+        }
+        if total == MAX_ATTRIBUTES { fail .TooMany { what: "attributes", limit: MAX_ATTRIBUTES } }
+        total += 1
+        let name = read_name(bytes, mut r, "attribute name")?
+        let type_name = read_name(bytes, mut r, "attribute type")?
+        let at = r.pos()
+        let size = need(r.i32_le())?
+        if size < 0 { fail .Malformed { at, reason: "attribute '$name' has a negative size" } }
+        let data = need(r.take(size.to_u64()))?
+        let value = match read_value(type_name, data) {
+            .Some(v) => v,
+            .None => {
+                problems.push(Problem {
+                    code: "bad_attribute", severity: .Error, part: .Some(part),
+                    message: "Attribute '$name' is not a valid $type_name ($size bytes).",
+                })
+                Value.Opaque
+            },
+        }
+        found.push(Attribute { name, type_name, size: size.to_u64(), value })
+    }
+    found
+}
+
+/// A NUL-terminated name of 1 to 255 bytes.
+priv fn read_name(bytes: [u8], mut r: std.bytes.Reader, what: str) -> str fails { Error } {
+    let from = r.pos()
+    let to = std.num.min(bytes.len(), from + MAX_NAME + 1)
+    let end = std.bytes.find_byte(bytes, from, to, 0)
+    if end == to {
+        if to == bytes.len() { fail .NeedMore }
+        fail .Malformed { at: from, reason: "$what is longer than $MAX_NAME bytes" }
+    }
+    if end == from { fail .Malformed { at: from, reason: "$what is empty" } }
+    let _ = need(r.skip(end - from + 1))?
+    std.text.from_utf8_lossy(bytes[from..end])
+}
+
+priv fn check_short_names(attributes: [Attribute], part: u64, mut problems: Vec<Problem>) {
+    for a in attributes {
+        if a.name.len() > 31 || a.type_name.len() > 31 {
+            problems.push(Problem {
+                code: "long_name", severity: .Warning, part: .Some(part),
+                message: "Attribute '${a.name}' has a name over 31 bytes, but the long-names flag is off.",
+            })
+        }
+    }
+}
+
+/// The value, `Opaque` for a type we don't know, or `None` if it doesn't fit its type.
+priv fn read_value(type_name: str, data: [u8]) -> Option<Value> {
+    let r = std.bytes.Reader.new(data)
+    let value: Value = match type_name {
+        "int" => .Int(r.i32_le()?),
+        "float" => .Float(std.f32.from_bits(r.u32_le()?)),
+        "double" => .Double(std.f64.from_bits(r.u64_le()?)),
+        "string" => return .Some(.Text(std.text.from_utf8_lossy(data))),
+        "stringvector" => .Texts(read_texts(mut r)?),
+        "v2i" => .Ints(read_ints(mut r, 2)?),
+        "v3i" => .Ints(read_ints(mut r, 3)?),
+        "keycode" => .Ints(read_ints(mut r, 7)?),
+        "v2f" => .Floats(read_floats(mut r, 2)?),
+        "v3f" => .Floats(read_floats(mut r, 3)?),
+        "box2f" => .Floats(read_floats(mut r, 4)?),
+        "chromaticities" => .Floats(read_floats(mut r, 8)?),
+        "m33f" => .Floats(read_floats(mut r, 9)?),
+        "m44f" => .Floats(read_floats(mut r, 16)?),
+        "floatvector" => .Floats(read_floats(mut r, data.len() / 4)?),
+        "v2d" => .Doubles(read_doubles(mut r, 2)?),
+        "v3d" => .Doubles(read_doubles(mut r, 3)?),
+        "m33d" => .Doubles(read_doubles(mut r, 9)?),
+        "m44d" => .Doubles(read_doubles(mut r, 16)?),
+        "box2i" => .Window(Box2i {
+            min_x: r.i32_le()?, min_y: r.i32_le()?, max_x: r.i32_le()?, max_y: r.i32_le()?,
+        }),
+        "chlist" => .Channels(read_channels(data, mut r)?),
+        "compression" | "lineOrder" | "envmap" | "deepImageState" => .Code(r.u8()?),
+        "tiledesc" => {
+            let x_size = r.u32_le()?
+            let y_size = r.u32_le()?
+            let mode = r.u8()?
+            .Tiles(TileDesc { x_size, y_size, level_mode: mode & 15, round_up: mode >> 4 == 1 })
+        },
+        "rational" => .Rational { num: r.i32_le()?, denom: r.u32_le()? },
+        "timecode" => .Timecode { time: r.u32_le()?, user: r.u32_le()? },
+        "preview" => {
+            let width = r.u32_le()?
+            let height = r.u32_le()?
+            // Divide instead of multiplying: width * height * 4 can overflow.
+            let pixels = r.remaining() / 4
+            if width != 0 && height.to_u64() > pixels / width.to_u64() { return .None }
+            r.skip(width.to_u64() * height.to_u64() * 4)?
+            .Preview { width, height }
+        },
+        _ => return .Some(.Opaque),
+    }
+    if r.is_empty() { .Some(value) } else { .None }
+}
+
+priv fn read_ints(mut r: std.bytes.Reader, n: u64) -> Option<Vec<i32>> {
+    let out: Vec<i32> = []
+    for _ in 0..n { out.push(r.i32_le()?) }
+    .Some(out)
+}
+
+priv fn read_floats(mut r: std.bytes.Reader, n: u64) -> Option<Vec<f32>> {
+    let out: Vec<f32> = []
+    for _ in 0..n { out.push(std.f32.from_bits(r.u32_le()?)) }
+    .Some(out)
+}
+
+priv fn read_doubles(mut r: std.bytes.Reader, n: u64) -> Option<Vec<f64>> {
+    let out: Vec<f64> = []
+    for _ in 0..n { out.push(std.f64.from_bits(r.u64_le()?)) }
+    .Some(out)
+}
+
+priv fn read_texts(mut r: std.bytes.Reader) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    while !r.is_empty() {
+        let size = r.i32_le()?
+        if size < 0 { return .None }
+        out.push(std.text.from_utf8_lossy(r.take(size.to_u64())?))
+    }
+    .Some(out)
+}
+
+priv fn read_channels(data: [u8], mut r: std.bytes.Reader) -> Option<Vec<Channel>> {
+    let out: Vec<Channel> = []
+    while r.peek_u8()? != 0 {
+        let from = r.pos()
+        let end = std.bytes.find_byte(data, from, data.len(), 0)
+        if end == data.len() { return .None }
+        r.skip(end - from + 1)?
+        let pixel_type = r.i32_le()?
+        let linear = r.u8()? != 0
+        r.skip(3)?
+        out.push(Channel {
+            name: std.text.from_utf8_lossy(data[from..end]),
+            pixel_type, linear, x_sampling: r.i32_le()?, y_sampling: r.i32_le()?,
+        })
+    }
+    r.skip(1)?
+    .Some(out)
+}

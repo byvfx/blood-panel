@@ -1,0 +1,147 @@
+namespace exrpeek
+
+/// What `--schema` prints.
+pub const OUTPUT_SCHEMA: str = r##"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "exrpeek/1",
+  "description": "One object per file, or one summary object with --summary. New fields may appear without a new version.",
+  "oneOf": [{ "$ref": "#/$defs/file" }, { "$ref": "#/$defs/failure" }, { "$ref": "#/$defs/summary" }],
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": ["schema", "path", "ok", "valid", "complete", "file_size", "header_size", "multipart", "parts", "problems"],
+      "properties": {
+        "schema": { "const": "exrpeek/1" },
+        "path": { "type": "string" },
+        "ok": { "const": true, "description": "The header could be read." },
+        "valid": { "type": "boolean", "description": "No problem has severity error." },
+        "complete": { "type": ["boolean", "null"], "description": "The full-size image is all in the file, and the file is not cut short. Smaller mip levels may be missing (see problems). null means it can't be known." },
+        "file_size": { "type": "integer" },
+        "header_size": { "type": "integer" },
+        "multipart": { "type": "boolean" },
+        "parts": { "type": "array", "items": { "$ref": "#/$defs/part" } },
+        "problems": { "type": "array", "items": { "$ref": "#/$defs/problem" } }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": ["schema", "path", "ok", "error"],
+      "properties": {
+        "schema": { "const": "exrpeek/1" },
+        "path": { "type": "string" },
+        "ok": { "const": false },
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "enum": ["not_found", "denied", "io_error", "changed_while_reading", "no_exr_files", "empty_file", "not_exr", "unsupported_version", "truncated_header", "header_too_large", "bad_header"] },
+            "message": { "type": "string" }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["schema", "summary", "files", "healthy", "unhealthy", "group_count", "groups", "unhealthy_files"],
+      "properties": {
+        "schema": { "const": "exrpeek/1" },
+        "summary": { "const": true },
+        "files": { "type": "integer" },
+        "healthy": { "type": "integer", "description": "Readable, valid and complete." },
+        "unhealthy": { "type": "integer" },
+        "group_count": { "type": "integer" },
+        "groups": {
+          "type": "array",
+          "maxItems": 20,
+          "description": "Files whose headers match, apart from data window, timecode and other attributes.",
+          "items": {
+            "type": "object",
+            "required": ["count", "first", "last", "parts"],
+            "properties": {
+              "count": { "type": "integer" },
+              "first": { "type": "string" },
+              "last": { "type": "string" },
+              "parts": { "type": "array", "items": { "$ref": "#/$defs/shared" } }
+            }
+          }
+        },
+        "unhealthy_files": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "required": ["path", "codes"],
+            "properties": { "path": { "type": "string" }, "codes": { "type": "array", "items": { "type": "string" } } }
+          }
+        }
+      }
+    },
+    "part": {
+      "allOf": [{ "$ref": "#/$defs/shared" }],
+      "required": ["index", "width", "height", "data_window", "timecode", "chunks"],
+      "properties": {
+        "index": { "type": "integer" },
+        "width": { "type": ["integer", "null"], "description": "Of the data window." },
+        "height": { "type": ["integer", "null"], "description": "Of the data window." },
+        "data_window": { "$ref": "#/$defs/window" },
+        "timecode": { "type": ["string", "null"], "description": "HH:MM:SS:FF, with ; before FF for drop-frame." },
+        "chunks": {
+          "type": ["object", "null"],
+          "required": ["expected", "present"],
+          "properties": { "expected": { "type": "integer" }, "present": { "type": "integer" } }
+        },
+        "attributes": { "type": "array", "items": { "$ref": "#/$defs/attribute" } }
+      }
+    },
+    "shared": {
+      "type": "object",
+      "required": ["name", "view", "storage", "display_window", "compression", "pixel_aspect_ratio", "fps", "tiles", "layers"],
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "view": { "type": ["string", "null"] },
+        "storage": { "enum": ["scanline", "tiled", "deep_scanline", "deep_tiled", "unknown"] },
+        "display_window": { "$ref": "#/$defs/window" },
+        "compression": { "type": ["string", "null"] },
+        "pixel_aspect_ratio": { "type": ["number", "null"] },
+        "fps": { "type": ["number", "null"] },
+        "tiles": { "type": ["object", "null"] },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "pixel_type", "channels"],
+            "properties": {
+              "name": { "type": "string", "description": "Empty for channels without a layer." },
+              "pixel_type": { "type": "string" },
+              "sampling": { "type": "array", "description": "[x, y], only when it is not [1, 1]." },
+              "channels": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "window": { "type": ["array", "null"], "description": "[min_x, min_y, max_x, max_y], inclusive.", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
+    "attribute": {
+      "type": "object",
+      "required": ["name", "type", "size", "value"],
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string" },
+        "size": { "type": "integer" },
+        "value": { "description": "null for a type this version can't decode." },
+        "truncated": { "const": true, "description": "The text was cut. Ask for it with --attr NAME." }
+      }
+    },
+    "problem": {
+      "type": "object",
+      "required": ["code", "severity", "part", "message"],
+      "properties": {
+        "code": { "enum": ["unknown_version_flags", "bad_attribute", "long_name", "wrong_type", "missing_attribute", "duplicate_attribute", "bad_window", "unknown_part_type", "unknown_compression", "unknown_line_order", "bad_tiles", "no_channels", "duplicate_channel", "bad_channel", "duplicate_part_name", "chunk_count_mismatch", "missing_chunks", "missing_mip_levels", "truncated"] },
+        "severity": { "enum": ["error", "warning"] },
+        "part": { "type": ["integer", "null"] },
+        "message": { "type": "string" }
+      }
+    }
+  }
+}
+"##

@@ -1,0 +1,8 @@
+/// `exrpeek`: tells an agent, or a person, what is inside an EXR file, as JSON.
+Package {
+    name: "exrpeek"
+    entry: "exrpeek.main"
+    deps: [Dep { name: "exr" }]
+    test_deps: [Dep { name: "exr_fixtures" }]
+    caps: [.Env, .Fs, .Stdio]
+}

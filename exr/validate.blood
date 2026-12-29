@@ -1,0 +1,191 @@
+/// Checks a part against the spec and works out how many chunks it should have.
+namespace exr
+
+/// The `type` attribute decides. Single-part files may leave it out and use the version flags.
+priv fn storage_of(p: Part, word: u32) -> Storage {
+    if p.text("type") is .Some(t) {
+        return match t {
+            "scanlineimage" => .Scanline,
+            "tiledimage" => .Tiled,
+            "deepscanline" => .DeepScanline,
+            "deeptile" => .DeepTiled,
+            _ => .Unknown,
+        }
+    }
+    if word & (FLAG_DEEP | FLAG_MULTIPART) != 0 { return .Unknown }
+    if word & FLAG_TILED != 0 { .Tiled } else { .Scanline }
+}
+
+priv fn report(mut problems: Vec<Problem>, part: u64, severity: Severity, code: str, move message: str) {
+    problems.push(Problem { code: code.clone(), severity, part: .Some(part), message })
+}
+
+priv fn validate(p: Part, index: u64, multipart: bool, mut problems: Vec<Problem>) {
+    let required: Vec<(str, str)> = [
+        ("channels", "chlist"), ("compression", "compression"), ("dataWindow", "box2i"),
+        ("displayWindow", "box2i"), ("lineOrder", "lineOrder"), ("pixelAspectRatio", "float"),
+        ("screenWindowCenter", "v2f"), ("screenWindowWidth", "float"),
+    ]
+    if p.storage is .Tiled | .DeepTiled { required.push(("tiles", "tiledesc")) }
+    if multipart {
+        required.push(("name", "string"))
+        required.push(("type", "string"))
+        required.push(("chunkCount", "int"))
+    }
+    for want in required {
+        if p.find(want.0) is .Some(a) {
+            if a.type_name != want.1 {
+                report(mut problems, index, .Error, "wrong_type",
+                    "Attribute '${want.0}' is a ${a.type_name}, but it must be a ${want.1}.")
+            }
+        } else {
+            report(mut problems, index, .Error, "missing_attribute", "Required attribute '${want.0}' is missing.")
+        }
+    }
+
+    let seen: Set<str> = Set.new()
+    for a in p.attributes {
+        if !seen.insert(a.name.clone()) {
+            report(mut problems, index, .Error, "duplicate_attribute", "Attribute '${a.name}' appears more than once.")
+        }
+    }
+
+    for name in ["dataWindow", "displayWindow"] {
+        if p.window(name) is .Some(w) && (w.width() == 0 || w.height() == 0) {
+            report(mut problems, index, .Error, "bad_window", "$name is empty: its maximum is below its minimum.")
+        }
+    }
+    if p.text("type") is .Some(t) && p.storage == .Unknown {
+        report(mut problems, index, .Error, "unknown_part_type", "Part type '$t' is not one this reader knows.")
+    }
+    if p.code("compression") is .Some(c) && lines_per_chunk(c) is .None {
+        report(mut problems, index, .Error, "unknown_compression", "Compression code $c is not one this reader knows.")
+    }
+    if p.code("lineOrder") is .Some(c) && c > 2 {
+        report(mut problems, index, .Error, "unknown_line_order", "Line order code $c is not in the spec.")
+    }
+    if p.tiles() is .Some(t) && (t.x_size == 0 || t.y_size == 0 || t.level_mode > 2) {
+        report(mut problems, index, .Error, "bad_tiles", "The tile description has a zero size or an unknown level mode.")
+    }
+    if p.find("channels") is .Some(a) && a.value is .Channels(channels) {
+        check_channels(channels, index, mut problems)
+    }
+}
+
+priv fn check_channels(channels: [Channel], index: u64, mut problems: Vec<Problem>) {
+    if channels.is_empty() {
+        report(mut problems, index, .Error, "no_channels", "The channel list is empty.")
+    }
+    let seen: Set<str> = Set.new()
+    for c in channels {
+        if !seen.insert(c.name.clone()) {
+            report(mut problems, index, .Error, "duplicate_channel", "Channel '${c.name}' appears more than once.")
+        }
+        if c.pixel_type < 0 || c.pixel_type > 2 {
+            report(mut problems, index, .Error, "bad_channel", "Channel '${c.name}' has unknown pixel type ${c.pixel_type}.")
+        }
+        if c.x_sampling < 1 || c.y_sampling < 1 {
+            report(mut problems, index, .Error, "bad_channel", "Channel '${c.name}' has a sampling rate below 1.")
+        }
+    }
+}
+
+priv fn check_part_names(parts: [Part], mut problems: Vec<Problem>) {
+    let seen: Set<str> = Set.new()
+    for i in 0..parts.len() {
+        if parts[i].text("name") is .Some(name) && !seen.insert(name.clone()) {
+            report(mut problems, i, .Error, "duplicate_part_name", "Another part is also called '$name'.")
+        }
+    }
+}
+
+/// What the header implies, or the stored `chunkCount` if it implies nothing.
+priv fn chunk_count(p: Part, index: u64, multipart: bool, mut problems: Vec<Problem>) -> Option<u64> {
+    let stored: Option<u64> = if p.find("chunkCount") is .Some(a) && a.value is .Int(n) && n >= 0 {
+        .Some(n.to_u64())
+    } else {
+        .None
+    }
+    let .Some(counted) = expected_chunks(p) else { return stored }
+    if stored is .Some(n) && n != counted {
+        let severity: Severity = if multipart { .Error } else { .Warning }
+        report(mut problems, index, severity, "chunk_count_mismatch",
+            "chunkCount is $n, but the windows and compression imply $counted.")
+    }
+    .Some(counted)
+}
+
+/// Chunks a complete file has for this part.
+pub fn expected_chunks(p: Part) -> Option<u64> {
+    let w = p.window("dataWindow")?
+    let (width, height) = (w.width(), w.height())
+    if width == 0 || height == 0 { return .None }
+    match p.storage {
+        .Scanline | .DeepScanline => .Some(divide_up(height, lines_per_chunk(p.code("compression")?)?)),
+        .Tiled | .DeepTiled => tile_count(width, height, p.tiles()?),
+        .Unknown => .None,
+    }
+}
+
+/// How many of those hold the full-size image. They come first in the offset table, before any
+/// smaller mipmap or ripmap levels.
+pub fn full_size_chunks(p: Part) -> Option<u64> {
+    match p.storage {
+        .Tiled | .DeepTiled => {
+            let w = p.window("dataWindow")?
+            tile_count(w.width(), w.height(), TileDesc { level_mode: 0, ..p.tiles()? })
+        },
+        _ => expected_chunks(p),
+    }
+}
+
+priv fn divide_up(n: u64, by: u64) -> u64 requires by > 0 { (n + by - 1) / by }
+
+/// More tiles than this along one side can't be real, and keeps the sums below from overflowing.
+const MAX_TILES_PER_SIDE: u64 = 1 << 26
+
+priv fn tile_count(width: u64, height: u64, t: TileDesc) -> Option<u64> {
+    let (tile_w, tile_h) = (t.x_size.to_u64(), t.y_size.to_u64())
+    if tile_w == 0 || tile_h == 0 { return .None }
+    if divide_up(width, tile_w) > MAX_TILES_PER_SIDE || divide_up(height, tile_h) > MAX_TILES_PER_SIDE {
+        return .None
+    }
+    let total: u64 = 0
+    match t.level_mode {
+        0 => total = divide_up(width, tile_w) * divide_up(height, tile_h),
+        1 => {
+            for l in 0..level_count(std.num.max(width, height), t.round_up) {
+                total += divide_up(level_size(width, l, t.round_up), tile_w)
+                    * divide_up(level_size(height, l, t.round_up), tile_h)
+            }
+        },
+        2 => {
+            for ly in 0..level_count(height, t.round_up) {
+                for lx in 0..level_count(width, t.round_up) {
+                    total += divide_up(level_size(width, lx, t.round_up), tile_w)
+                        * divide_up(level_size(height, ly, t.round_up), tile_h)
+                }
+            }
+        },
+        _ => return .None,
+    }
+    .Some(total)
+}
+
+/// log2 of `size`, rounded as the file asks, plus one for the full-size level.
+priv fn level_count(size: u64, round_up: bool) -> u64 {
+    let levels: u64 = 1
+    let n = size
+    let inexact = false
+    while n > 1 {
+        if n & 1 == 1 { inexact = true }
+        n >>= 1
+        levels += 1
+    }
+    if round_up && inexact { levels + 1 } else { levels }
+}
+
+priv fn level_size(size: u64, level: u64, round_up: bool) -> u64 {
+    let step = 1u64 << level
+    std.num.max(if round_up { divide_up(size, step) } else { size / step }, 1)
+}

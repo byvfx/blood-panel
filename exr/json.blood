@@ -1,0 +1,234 @@
+/// Writes header facts as JSON.
+namespace exr
+
+/// Longest string an attribute list shows in full. Tools like Nuke store whole scripts in headers.
+pub const MAX_TEXT: u64 = 2000
+
+/// Channels that share a layer, pixel type and sampling, in file order.
+@derive(Eq, Show)
+pub struct Layer {
+    /// Empty for channels without a layer, such as `R`.
+    pub name: str,
+    pub pixel_type: i32,
+    pub x_sampling: i32,
+    pub y_sampling: i32,
+    pub channels: Vec<str>,
+}
+
+/// `diffuse.left.R` is channel `R` of layer `diffuse.left`.
+pub fn Part.layers(p: Part) -> Vec<Layer> {
+    let out: Vec<Layer> = []
+    let index: Map<str, u64> = Map.new()
+    if p.find("channels") is .Some(a) && a.value is .Channels(channels) {
+        for c in channels {
+            let dot = last_dot(c.name)
+            let layer = if dot is .Some(i) { c.name[0..i].clone() } else { "" }
+            let leaf = if dot is .Some(i) { c.name[i + 1..].clone() } else { c.name.clone() }
+            let key = "${c.pixel_type}/${c.x_sampling}/${c.y_sampling}/$layer"
+            if index.lookup(key) is .Some(i) {
+                out[i].channels.push(leaf)
+            } else {
+                index.insert(key, out.len())
+                out.push(Layer {
+                    name: layer, pixel_type: c.pixel_type,
+                    x_sampling: c.x_sampling, y_sampling: c.y_sampling, channels: [leaf],
+                })
+            }
+        }
+    }
+    out
+}
+
+priv fn last_dot(s: str) -> Option<u64> {
+    let i = s.len()
+    while i > 0 {
+        i -= 1
+        if s.byte(i) == '.' { return .Some(i) }
+    }
+    .None
+}
+
+/// `framesPerSecond` is the standard name. OpenImageIO also writes it with a capital F.
+pub fn Part.fps(p: Part) -> Option<f64> {
+    for name in ["framesPerSecond", "FramesPerSecond"] {
+        if p.find(name) is .Some(a) && a.value is .Rational { num, denom } && denom != 0 {
+            return .Some(num.to_f64() / denom.to_f64())
+        }
+    }
+    .None
+}
+
+pub fn Part.timecode(p: Part) -> Option<str> {
+    if p.find("timeCode") is .Some(a) && a.value is .Timecode { time, .. } {
+        .Some(timecode_text(time))
+    } else {
+        .None
+    }
+}
+
+/// The facts frames of one sequence normally share.
+pub fn Part.write_shared(p: Part, mut w: std.json.Writer) {
+    w.field("name", p.text("name"))
+    w.field("view", p.text("view"))
+    w.field_str("storage", storage_name(p.storage))
+    write_window(mut w, "display_window", p.window("displayWindow"))
+    if p.code("compression") is .Some(c) {
+        w.field_str("compression", compression_name(c))
+    } else {
+        w.field_null("compression")
+    }
+    w.field("pixel_aspect_ratio", p.float("pixelAspectRatio"))
+    w.field("fps", p.fps())
+    if p.tiles() is .Some(t) {
+        w.key("tiles")
+        write_tiles(mut w, t)
+    } else {
+        w.field_null("tiles")
+    }
+    w.key("layers")
+    w.begin_array()
+    for l in p.layers() {
+        w.begin_object()
+        w.field_str("name", l.name)
+        w.field_str("pixel_type", pixel_type_name(l.pixel_type))
+        if l.x_sampling != 1 || l.y_sampling != 1 {
+            w.key("sampling")
+            w.begin_array()
+            w.i64(l.x_sampling.to_i64())
+            w.i64(l.y_sampling.to_i64())
+            w.end_array()
+        }
+        w.field("channels", l.channels)
+        w.end_object()
+    }
+    w.end_array()
+}
+
+/// The facts that change from frame to frame even in a healthy sequence.
+pub fn Part.write_per_frame(p: Part, mut w: std.json.Writer) {
+    let window = p.window("dataWindow")
+    if window is .Some(d) {
+        w.field_u64("width", d.width())
+        w.field_u64("height", d.height())
+    } else {
+        w.field_null("width")
+        w.field_null("height")
+    }
+    write_window(mut w, "data_window", window)
+    w.field("timecode", p.timecode())
+}
+
+/// One attribute. Text longer than `max_text` bytes is cut and marked `"truncated": true`.
+pub fn Attribute.write(a: Attribute, mut w: std.json.Writer, max_text: u64) {
+    w.begin_object()
+    w.field_str("name", a.name)
+    w.field_str("type", a.type_name)
+    w.field_u64("size", a.size)
+    w.key("value")
+    let truncated = false
+    match a.value {
+        .Int(v) => w.i64(v.to_i64()),
+        .Ints(v) => write_ints(mut w, v),
+        .Float(v) => write_f32(mut w, v),
+        .Floats(v) => {
+            w.begin_array()
+            for x in v { write_f32(mut w, x) }
+            w.end_array()
+        },
+        .Double(v) => write_f64(mut w, v),
+        .Doubles(v) => {
+            w.begin_array()
+            for x in v { write_f64(mut w, x) }
+            w.end_array()
+        },
+        .Text(v) => {
+            if v.len() > max_text {
+                truncated = true
+                w.str(v[0..v.floor_char_boundary(max_text)])
+            } else {
+                w.str(v)
+            }
+        },
+        .Texts(v) => w.value(v),
+        .Window(v) => write_box(mut w, v),
+        .Channels(v) => {
+            w.begin_array()
+            for c in v {
+                w.begin_object()
+                w.field_str("name", c.name)
+                w.field_str("pixel_type", pixel_type_name(c.pixel_type))
+                w.field_bool("linear", c.linear)
+                w.field_i64("x_sampling", c.x_sampling.to_i64())
+                w.field_i64("y_sampling", c.y_sampling.to_i64())
+                w.end_object()
+            }
+            w.end_array()
+        },
+        .Code(v) => w.str(code_name(a.type_name, v)),
+        .Tiles(v) => write_tiles(mut w, v),
+        .Rational { num, denom } => {
+            w.begin_object()
+            w.field_i64("num", num.to_i64())
+            w.field_u64("denom", denom.to_u64())
+            w.end_object()
+        },
+        .Timecode { time, user } => {
+            w.begin_object()
+            w.field_str("text", timecode_text(time))
+            w.field_u64("time_and_flags", time.to_u64())
+            w.field_u64("user_data", user.to_u64())
+            w.end_object()
+        },
+        .Preview { width, height } => {
+            w.begin_object()
+            w.field_u64("width", width.to_u64())
+            w.field_u64("height", height.to_u64())
+            w.end_object()
+        },
+        .Opaque => w.null(),
+    }
+    if truncated { w.field_bool("truncated", true) }
+    w.end_object()
+}
+
+pub fn Problem.write(p: Problem, mut w: std.json.Writer) {
+    w.begin_object()
+    w.field_str("code", p.code)
+    w.field_str("severity", if p.severity == .Error { "error" } else { "warning" })
+    w.field("part", p.part)
+    w.field_str("message", p.message)
+    w.end_object()
+}
+
+priv fn write_window(mut w: std.json.Writer, name: str, b: Option<Box2i>) {
+    w.key(name)
+    if b is .Some(v) { write_box(mut w, v) } else { w.null() }
+}
+
+priv fn write_box(mut w: std.json.Writer, b: Box2i) {
+    write_ints(mut w, [b.min_x, b.min_y, b.max_x, b.max_y])
+}
+
+priv fn write_ints(mut w: std.json.Writer, v: [i32]) {
+    w.begin_array()
+    for x in v { w.i64(x.to_i64()) }
+    w.end_array()
+}
+
+priv fn write_tiles(mut w: std.json.Writer, t: TileDesc) {
+    w.begin_object()
+    w.field_u64("width", t.x_size.to_u64())
+    w.field_u64("height", t.y_size.to_u64())
+    w.field_str("levels", level_mode_name(t.level_mode))
+    w.field_str("rounding", if t.round_up { "up" } else { "down" })
+    w.end_object()
+}
+
+/// JSON has no infinity or NaN, so those become strings. `null` would look like a missing value.
+priv fn write_f64(mut w: std.json.Writer, x: f64) {
+    if x.is_nan() { w.str("nan") } else if x.is_infinite() { w.str(if x > 0.0 { "inf" } else { "-inf" }) } else { w.f64(x) }
+}
+
+priv fn write_f32(mut w: std.json.Writer, x: f32) {
+    if x.is_finite() { w.f32(x) } else { write_f64(mut w, x.to_f64()) }
+}

@@ -1,0 +1,363 @@
+namespace exr
+
+priv fn outcome(bytes: [u8]) -> Result<Header, Error> {
+    try { .Ok(parse(bytes)?) } catch { e => .Err(e) }
+}
+
+priv fn codes(h: Header) -> Vec<str> { [p.code.clone() for p in h.problems] }
+
+priv fn data_window(h: Header) -> Box2i { h.parts[0].window("dataWindow") ?? Box2i { min_x: 0, min_y: 0, max_x: -1, max_y: -1 } }
+
+/// The attribute called `x`, or the first one.
+priv fn x_of(h: Header) -> view Attribute {
+    if h.parts[0].find("x") is .Some(a) { a } else { h.parts[0].attributes[0] }
+}
+
+priv fn with_extra(name: str, type_name: str, value: [u8]) -> Header fails { Error } {
+    parse(exr_fixtures.single(exr_fixtures.Spec { extra: exr_fixtures.attribute(name, type_name, value) }))?
+}
+
+test "reads a single-part header" {
+    let h = parse(exr_fixtures.single(exr_fixtures.Spec {}))?
+    assert h.version == 2
+    assert !h.multipart
+    assert h.parts.len() == 1
+    assert h.problems.is_empty()
+    assert h.is_valid()
+    let p = h.parts[0]
+    assert p.storage == .Scanline
+    assert p.window("dataWindow") == .Some(Box2i { min_x: 0, min_y: 0, max_x: 63, max_y: 39 })
+    assert data_window(h).width() == 64
+    assert data_window(h).height() == 40
+    assert p.code("compression") == .Some(3)
+    assert p.float("pixelAspectRatio") == .Some(1.0)
+    assert p.chunks == .Some(3)
+}
+
+test "keeps window corners in order" {
+    let window = exr_fixtures.attribute("dataWindow", "box2i", exr_fixtures.ints([10, -20, 409, 279]))
+    let h = parse(exr_fixtures.single(exr_fixtures.Spec { without: "dataWindow", extra: window }))?
+    assert data_window(h) == Box2i { min_x: 10, min_y: -20, max_x: 409, max_y: 279 }
+    assert data_window(h).width() == 400
+    assert data_window(h).height() == 300
+}
+
+test "the header ends where the chunk table starts" {
+    let s = exr_fixtures.Spec {}
+    let h = parse(exr_fixtures.single(s))?
+    assert h.size == 8 + exr_fixtures.header(s).len()
+}
+
+test "reads every part of a multipart file" {
+    let h = parse(exr_fixtures.multi([
+        exr_fixtures.Spec { name: "rgba", part_type: "scanlineimage" },
+        exr_fixtures.Spec { name: "depth", part_type: "deepscanline", compression: 2, chunks: 40, channels: ["Z"] },
+        exr_fixtures.Spec {
+            name: "tiled", part_type: "tiledimage", tiles: .Some(exr_fixtures.Tiles { x: 32, y: 32, mode: 0 }), chunks: 4,
+        },
+    ]))?
+    assert codes(h) == []
+    assert h.multipart
+    assert h.parts.len() == 3
+    assert h.parts[1].text("name") == .Some("depth")
+    assert h.parts[0].storage == .Scanline
+    assert h.parts[1].storage == .DeepScanline
+    assert h.parts[2].storage == .Tiled
+    assert h.parts[1].chunks == .Some(40)
+    assert h.parts[2].chunks == .Some(4)
+}
+
+test "asks for more at every cut inside the header" {
+    for bytes in [
+        exr_fixtures.single(exr_fixtures.Spec {}),
+        exr_fixtures.multi([
+            exr_fixtures.Spec { name: "a", part_type: "scanlineimage" },
+            exr_fixtures.Spec { name: "b", part_type: "scanlineimage" },
+        ]),
+    ] {
+        let end = parse(bytes)?.size
+        for cut in 0..end { assert outcome(bytes[0..cut]) is .Err(.NeedMore) }
+        assert outcome(bytes[0..end]) is .Ok(_)
+    }
+}
+
+test "refuses files that are not EXR 2" {
+    assert outcome(b"\x89PNG\r\n\x1a\n") is .Err(.NotExr)
+    assert outcome(b"P") is .Err(.NotExr)
+    assert outcome([0x76, 0x2f, 0x31, 0x01, 1, 0, 0, 0]) is .Err(.UnsupportedVersion { version: 1 })
+}
+
+test "refuses broken structure and says where" {
+    let empty_type = exr_fixtures.start(0)
+    empty_type.push_bytes([97, 0, 0])
+    assert outcome(empty_type) is .Err(.Malformed { at: 10, .. })
+
+    let negative = exr_fixtures.start(0)
+    negative.push_bytes([97, 0, 98, 0, 255, 255, 255, 255])
+    assert outcome(negative) is .Err(.Malformed { at: 12, .. })
+
+    let endless_name = exr_fixtures.start(0)
+    for _ in 0..300 { endless_name.push(97) }
+    assert outcome(endless_name) is .Err(.Malformed { at: 8, .. })
+
+    let no_parts = exr_fixtures.start(0x1000)
+    no_parts.push(0)
+    assert outcome(no_parts) is .Err(.Malformed { .. })
+}
+
+test "stops at the attribute limit" {
+    let bytes = exr_fixtures.start(0)
+    let one = exr_fixtures.attribute("a", "x", [])
+    for _ in 0..MAX_ATTRIBUTES + 1 { bytes.push_bytes(one) }
+    assert outcome(bytes) is .Err(.TooMany { .. })
+}
+
+test "a size bigger than the file asks for more instead of allocating" {
+    let bytes = exr_fixtures.start(0)
+    bytes.push_bytes([97, 0, 98, 0, 255, 255, 255, 127])
+    assert outcome(bytes) is .Err(.NeedMore)
+}
+
+test "reads each attribute type" {
+    assert x_of(with_extra("x", "int", exr_fixtures.ints([-7]))?).value is .Int(-7)
+    assert with_extra("x", "float", exr_fixtures.floats([0.5]))?.parts[0].float("x") == .Some(0.5)
+    assert with_extra("x", "string", b"hi")?.parts[0].text("x") == .Some("hi")
+    assert with_extra("x", "string", [])?.parts[0].text("x") == .Some("")
+    let texts = with_extra("x", "stringvector", [2, 0, 0, 0, 97, 98, 0, 0, 0, 0, 1, 0, 0, 0, 99])?
+    if x_of(texts).value is .Texts(v) { assert v == ["ab", "", "c"] } else { assert false }
+    let double = with_extra("x", "double", [0, 0, 0, 0, 0, 0, 0xf8, 0x3f])?
+    if x_of(double).value is .Double(v) { assert v == 1.5 } else { assert false }
+    let rational = with_extra("framesPerSecond", "rational", exr_fixtures.ints([24000, 1001]))?
+    assert rational.parts[0].fps() == .Some(24000.0 / 1001.0)
+    let capital = with_extra("FramesPerSecond", "rational", exr_fixtures.ints([25, 1]))?
+    assert capital.parts[0].fps() == .Some(25.0)
+    let by_zero = with_extra("framesPerSecond", "rational", exr_fixtures.ints([25, 0]))?
+    assert by_zero.parts[0].fps() == .None
+    let preview = exr_fixtures.ints([2, 1])
+    preview.push_bytes([1, 2, 3, 4, 5, 6, 7, 8])
+    assert x_of(with_extra("x", "preview", preview)?).value is .Preview { width: 2, height: 1 }
+}
+
+test "each numeric type must have exactly its own size" {
+    let sizes: Vec<(str, u64)> = [
+        ("int", 4), ("float", 4), ("double", 8), ("v2i", 8), ("v3i", 12), ("v2f", 8), ("v3f", 12),
+        ("v2d", 16), ("v3d", 24), ("m33f", 36), ("m44f", 64), ("m33d", 72), ("m44d", 128), ("box2i", 16),
+        ("box2f", 16), ("chromaticities", 32), ("keycode", 28), ("rational", 8), ("timecode", 8),
+        ("tiledesc", 9), ("envmap", 1), ("deepImageState", 1),
+    ]
+    for s in sizes {
+        let right = with_extra("x", s.0, Vec.filled(s.1, 0u8))?
+        assert !codes(right).contains("bad_attribute")
+        assert !(x_of(right).value is .Opaque)
+        for wrong in [s.1 - 1, s.1 + 1] {
+            let h = with_extra("x", s.0, Vec.filled(wrong, 0u8))?
+            assert codes(h) == ["bad_attribute"]
+            assert x_of(h).value is .Opaque
+            assert h.parts[0].chunks == .Some(3)
+        }
+    }
+}
+
+test "a preview whose size overflows is refused, not trusted" {
+    assert codes(with_extra("x", "preview", exr_fixtures.ints([-1, -1]))?) == ["bad_attribute"]
+    assert codes(with_extra("x", "preview", exr_fixtures.ints([65536, 65536]))?) == ["bad_attribute"]
+    // Two pixels of data can't be a 2x2 preview.
+    assert codes(with_extra("x", "preview", exr_fixtures.ints([2, 2, 0, 0]))?) == ["bad_attribute"]
+}
+
+test "an unknown attribute type is kept without a complaint" {
+    let h = with_extra("x", "somethingNew", [1, 2, 3])?
+    assert codes(h) == []
+    assert x_of(h).value is .Opaque
+    assert x_of(h).size == 3
+}
+
+test "names each missing required attribute" {
+    for name in [
+        "channels", "compression", "dataWindow", "displayWindow", "lineOrder", "pixelAspectRatio",
+        "screenWindowCenter", "screenWindowWidth",
+    ] {
+        let h = parse(exr_fixtures.single(exr_fixtures.Spec { without: name.clone() }))?
+        assert !h.is_valid()
+        assert codes(h) == ["missing_attribute"]
+        assert h.problems[0].message.contains("'$name'")
+    }
+    for name in ["name", "type", "chunkCount"] {
+        let h = parse(exr_fixtures.multi([exr_fixtures.Spec { name: "a", part_type: "scanlineimage", without: name.clone() }]))?
+        assert codes(h).contains("missing_attribute")
+    }
+    let tiled = exr_fixtures.Spec { part_type: "tiledimage", chunks: 1 }
+    assert codes(parse(exr_fixtures.single(tiled))?) == ["missing_attribute"]
+}
+
+test "reports contradictions and bad values" {
+    let twice = with_extra("lineOrder", "lineOrder", [0])?
+    assert codes(twice) == ["duplicate_attribute"]
+    let wrong = parse(exr_fixtures.single(exr_fixtures.Spec {
+        without: "pixelAspectRatio", extra: exr_fixtures.attribute("pixelAspectRatio", "int", exr_fixtures.ints([1])),
+    }))?
+    assert codes(wrong) == ["wrong_type"]
+    let inverted = parse(exr_fixtures.single(exr_fixtures.Spec { width: 0 }))?
+    assert codes(inverted) == ["bad_window", "bad_window"]
+    assert inverted.parts[0].chunks == .None
+    let future = parse(exr_fixtures.single(exr_fixtures.Spec { compression: 99 }))?
+    assert codes(future) == ["unknown_compression"]
+    assert future.parts[0].chunks == .None
+    assert codes(parse(exr_fixtures.single(exr_fixtures.Spec { channels: [] }))?) == ["no_channels"]
+    assert codes(parse(exr_fixtures.single(exr_fixtures.Spec { channels: ["R", "R"] }))?) == ["duplicate_channel"]
+    let zero_tile = exr_fixtures.Spec { tiles: .Some(exr_fixtures.Tiles { x: 0, y: 32, mode: 0 }) }
+    assert codes(parse(exr_fixtures.single(zero_tile))?) == ["bad_tiles"]
+    let same = exr_fixtures.multi([
+        exr_fixtures.Spec { name: "a", part_type: "scanlineimage" },
+        exr_fixtures.Spec { name: "a", part_type: "scanlineimage" },
+    ])
+    assert codes(parse(same)?) == ["duplicate_part_name"]
+}
+
+test "a wrong chunkCount is a warning in one part and an error in many" {
+    let one = with_extra("chunkCount", "int", exr_fixtures.ints([9]))?
+    assert codes(one) == ["chunk_count_mismatch"]
+    assert one.is_valid()
+    assert one.parts[0].chunks == .Some(3)
+    let many = parse(exr_fixtures.multi([exr_fixtures.Spec { name: "a", part_type: "scanlineimage", chunks: 9 }]))?
+    assert codes(many) == ["chunk_count_mismatch"]
+    assert !many.is_valid()
+}
+
+priv fn chunks_of(width: i32, height: i32, compression: u8, tiles: Option<exr_fixtures.Tiles>) -> Option<u64> fails { Error } {
+    parse(exr_fixtures.single(exr_fixtures.Spec { width, height, compression, tiles, chunks: 0 }))?.parts[0].chunks
+}
+
+test "scanline chunk counts for every compression" {
+    let lines: [u64; 14] = [1, 1, 1, 16, 32, 16, 32, 32, 32, 256, 256, 32, 256, 1]
+    for code in 0..14u64 {
+        for height in [1i32, 16, 17, 1080] {
+            let whole = height.to_u64() / lines[code]
+            let rest: u64 = if height.to_u64() % lines[code] == 0 { 0 } else { 1 }
+            assert chunks_of(8, height, code.to_u8(), .None)? == .Some(whole + rest)
+        }
+    }
+}
+
+test "tile counts worked out by hand" {
+    // One level: 64x40 in 32x32 tiles is 2x2.
+    assert chunks_of(64, 40, 3, .Some(exr_fixtures.Tiles { x: 32, y: 32, mode: 0 }))? == .Some(4)
+    // Mipmap, round down: 64x40 32x20 16x10 8x5 4x2 2x1 1x1 is 4 + 6 single tiles.
+    assert chunks_of(64, 40, 3, .Some(exr_fixtures.Tiles { x: 32, y: 32, mode: 1 }))? == .Some(10)
+    // 5x3 down: 5x3 2x1 1x1. Up: 5x3 3x2 2x1 1x1.
+    assert chunks_of(5, 3, 3, .Some(exr_fixtures.Tiles { x: 8, y: 8, mode: 1 }))? == .Some(3)
+    assert chunks_of(5, 3, 3, .Some(exr_fixtures.Tiles { x: 8, y: 8, mode: 0x11 }))? == .Some(4)
+    // Powers of two round the same way: 8 4 2 1.
+    assert chunks_of(8, 8, 3, .Some(exr_fixtures.Tiles { x: 8, y: 8, mode: 1 }))? == .Some(4)
+    assert chunks_of(8, 8, 3, .Some(exr_fixtures.Tiles { x: 8, y: 8, mode: 0x11 }))? == .Some(4)
+    // Ripmap: 3 widths by 2 heights down, 4 by 3 up.
+    assert chunks_of(5, 3, 3, .Some(exr_fixtures.Tiles { x: 8, y: 8, mode: 2 }))? == .Some(6)
+    assert chunks_of(5, 3, 3, .Some(exr_fixtures.Tiles { x: 8, y: 8, mode: 0x12 }))? == .Some(12)
+}
+
+test "the largest possible windows do not overflow" {
+    let all = exr_fixtures.ints([-2147483648, -2147483648, 2147483647, 2147483647])
+    for mode in [0u8, 1, 2, 0x11, 0x12] {
+        let extra = exr_fixtures.attribute("dataWindow", "box2i", all)
+        let h = parse(exr_fixtures.single(exr_fixtures.Spec {
+            without: "dataWindow", extra, tiles: .Some(exr_fixtures.Tiles { x: 1, y: 1, mode }), chunks: 0,
+        }))?
+        assert data_window(h).width() == 4294967296
+        assert h.parts[0].chunks == .None
+    }
+}
+
+test "groups channels into layers" {
+    let list = exr_fixtures.channel("B", 1, 1, 1)
+    list.push_bytes(exr_fixtures.channel("Z", 2, 1, 1))
+    list.push_bytes(exr_fixtures.channel("diffuse.left.R", 1, 1, 1))
+    list.push_bytes(exr_fixtures.channel("diffuse.left.G", 1, 1, 1))
+    list.push_bytes(exr_fixtures.channel("BY", 1, 2, 2))
+    list.push_bytes(exr_fixtures.channel("R", 1, 1, 1))
+    list.push(0)
+    let h = parse(exr_fixtures.single(exr_fixtures.Spec {
+        without: "channels", extra: exr_fixtures.attribute("channels", "chlist", list),
+    }))?
+    let one = Layer { name: "", pixel_type: 1, x_sampling: 1, y_sampling: 1, channels: ["B", "R"] }
+    let depth = Layer { name: "", pixel_type: 2, x_sampling: 1, y_sampling: 1, channels: ["Z"] }
+    let left = Layer { name: "diffuse.left", pixel_type: 1, x_sampling: 1, y_sampling: 1, channels: ["R", "G"] }
+    let chroma = Layer { name: "", pixel_type: 1, x_sampling: 2, y_sampling: 2, channels: ["BY"] }
+    assert h.parts[0].layers() == [one, depth, left, chroma]
+}
+
+test "decodes timecodes" {
+    assert timecode_text(0x0123_4516) == "01:23:45:16"
+    assert timecode_text(0x0123_4556) == "01:23:45;16"
+    // The other flag bits must not leak into the digits.
+    assert timecode_text(0x8180_8080) == "01:00:00:00"
+}
+
+priv fn json_of(h: Header) -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for p in h.parts {
+        w.begin_object()
+        p.write_per_frame(mut w)
+        p.write_shared(mut w)
+        w.key("attributes")
+        w.begin_array()
+        for a in p.attributes { a.write(mut w, 20) }
+        w.end_array()
+        w.end_object()
+    }
+    for p in h.problems { p.write(mut w) }
+    w.end_array()
+    w.finish()
+}
+
+test "JSON keeps odd text, long text and non-finite numbers" {
+    let bad_utf8 = json_of(with_extra("x", "string", [0xff, 34, 10])?)
+    let _ = std.json.Value.parse(bad_utf8)?
+    let long = json_of(with_extra("x", "string", Vec.filled(21, 65u8))?)
+    assert long.contains("\"value\":\"AAAAAAAAAAAAAAAAAAAA\",\"truncated\":true")
+    let numbers = json_of(with_extra("x", "v3f", exr_fixtures.floats([std.f32.NAN, std.f32.INFINITY, 0.1]))?)
+    assert numbers.contains("\"value\":[\"nan\",\"inf\",0.1]")
+}
+
+/// Changes a few bytes, and sometimes cuts the end off.
+priv fn damage(mut t: std.Tape, seed: [u8]) -> Vec<u8> {
+    let bytes = seed.to_vec()
+    for _ in 0..1 + t.pick(6) {
+        let at = t.pick(bytes.len())
+        bytes[at] = t.pick(256).to_u8()
+    }
+    if t.pick(4) == 0 { bytes.truncate(t.pick(bytes.len())) }
+    bytes
+}
+
+test "damaged headers never crash and always give valid JSON" (seed: u64, mut t: std.Tape) {
+    let files = [
+        exr_fixtures.single(exr_fixtures.Spec { extra: exr_fixtures.attribute("x", "stringvector", [1, 0, 0, 0, 65]) }),
+        exr_fixtures.single(exr_fixtures.Spec { tiles: .Some(exr_fixtures.Tiles { x: 8, y: 8, mode: 0x12 }), chunks: 0 }),
+        exr_fixtures.multi([
+            exr_fixtures.Spec { name: "a", part_type: "deepscanline", compression: 0, chunks: 40 },
+            exr_fixtures.Spec { name: "b", part_type: "scanlineimage" },
+        ]),
+    ]
+    let readable: u64 = 0
+    for _ in 0..250 {
+        let bytes = damage(mut t, files[t.pick(files.len())])
+        if outcome(bytes) is .Ok(h) {
+            readable += 1
+            assert h.size <= bytes.len()
+            let _ = std.json.Value.parse(json_of(h))?
+        }
+    }
+    // Damage usually leaves the structure readable. If it never does, this test checks nothing.
+    assert readable > 50
+}
+
+test "random bytes after the magic number never crash" (seed: u64, mut t: std.Tape) {
+    for _ in 0..250 {
+        let bytes = exr_fixtures.start(if t.bool() { 0x1000 } else { 0 })
+        // Mostly small numbers, so names end and sizes are plausible.
+        for _ in 0..t.pick(120) { bytes.push(if t.pick(3) == 0 { t.pick(256).to_u8() } else { t.pick(4).to_u8() }) }
+        let sane = match outcome(bytes) { .Ok(h) => h.size <= bytes.len(), .Err(_) => true }
+        assert sane
+    }
+}

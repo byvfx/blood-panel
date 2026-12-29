@@ -1,0 +1,6 @@
+/// `exr_fixtures`: builds small EXR files byte by byte for tests. It shares no code with `exr`, so a
+/// mistake in the parser can't hide in the fixtures.
+Package {
+    name: "exr_fixtures"
+    caps: []
+}

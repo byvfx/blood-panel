@@ -1,0 +1,148 @@
+/// What an OpenEXR header holds.
+namespace exr
+
+@derive(Copy, Eq, Show)
+pub struct Box2i { pub min_x: i32, pub min_y: i32, pub max_x: i32, pub max_y: i32 }
+
+/// Columns, or 0 if the box is inverted.
+pub fn Box2i.width(b: Box2i) -> u64 { span(b.min_x, b.max_x) }
+
+/// Rows, or 0 if the box is inverted.
+pub fn Box2i.height(b: Box2i) -> u64 { span(b.min_y, b.max_y) }
+
+priv fn span(lo: i32, hi: i32) -> u64 {
+    if hi < lo { 0 } else { (hi.to_i64() - lo.to_i64() + 1).to_u64() }
+}
+
+@derive(Eq, Show)
+pub struct Channel {
+    pub name: str,
+    /// 0 is `uint`, 1 is `half`, 2 is `float`.
+    pub pixel_type: i32,
+    pub linear: bool,
+    pub x_sampling: i32,
+    pub y_sampling: i32,
+}
+
+@derive(Copy, Eq, Show)
+pub struct TileDesc {
+    pub x_size: u32,
+    pub y_size: u32,
+    /// 0 is one level, 1 is mipmap, 2 is ripmap.
+    pub level_mode: u8,
+    pub round_up: bool,
+}
+
+/// An attribute's value. A value we can't read is `Opaque`, so one bad attribute never hides the rest.
+@derive(Show)
+pub enum Value {
+    Int { value: i32 },
+    Ints { value: Vec<i32> },
+    Float { value: f32 },
+    Floats { value: Vec<f32> },
+    Double { value: f64 },
+    Doubles { value: Vec<f64> },
+    Text { value: str },
+    Texts { value: Vec<str> },
+    Window { value: Box2i },
+    Channels { value: Vec<Channel> },
+    /// A one-byte code: compression, line order, environment map or deep image state.
+    Code { value: u8 },
+    Tiles { value: TileDesc },
+    Rational { num: i32, denom: u32 },
+    Timecode { time: u32, user: u32 },
+    Preview { width: u32, height: u32 },
+    Opaque,
+}
+
+@derive(Show)
+pub struct Attribute {
+    pub name: str,
+    pub type_name: str,
+    /// Bytes the value takes in the file.
+    pub size: u64,
+    pub value: Value,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Storage { Scanline, Tiled, DeepScanline, DeepTiled, Unknown }
+
+@derive(Copy, Eq, Show)
+pub enum Severity { Warning, Error }
+
+/// Something wrong in a file that could still be read.
+@derive(Eq, Show)
+pub struct Problem {
+    /// Stable and meant for programs, such as `missing_attribute`.
+    pub code: str,
+    pub severity: Severity,
+    pub part: Option<u64>,
+    pub message: str,
+}
+
+@derive(Show)
+pub struct Part {
+    pub attributes: Vec<Attribute>,
+    pub storage: Storage,
+    /// Entries in this part's chunk offset table, if the header says enough to know.
+    pub chunks: Option<u64>,
+}
+
+@derive(Show)
+pub struct Header {
+    pub version: u32,
+    pub multipart: bool,
+    pub parts: Vec<Part>,
+    /// Bytes up to the first chunk offset table.
+    pub size: u64,
+    pub problems: Vec<Problem>,
+}
+
+/// Why the header can't be read at all.
+@derive(Eq, Show)
+pub enum Error {
+    /// The bytes end inside the header. Read more of the file, or it is cut short.
+    NeedMore,
+    NotExr,
+    UnsupportedVersion { version: u32 },
+    /// The structure is broken at byte `at`.
+    Malformed { at: u64, reason: str },
+    /// More parts or attributes than any real file has.
+    TooMany { what: str, limit: u64 },
+}
+
+/// The attribute called `name`. The first one wins if there are several.
+pub fn Part.find(p: Part, name: str) -> Option<view Attribute> {
+    for a in p.attributes {
+        if a.name == name { return .Some(a) }
+    }
+    .None
+}
+
+pub fn Part.window(p: Part, name: str) -> Option<Box2i> {
+    if p.find(name) is .Some(a) && a.value is .Window(w) { .Some(w) } else { .None }
+}
+
+pub fn Part.text(p: Part, name: str) -> Option<str> {
+    if p.find(name) is .Some(a) && a.value is .Text(t) { .Some(t.clone()) } else { .None }
+}
+
+pub fn Part.code(p: Part, name: str) -> Option<u8> {
+    if p.find(name) is .Some(a) && a.value is .Code(c) { .Some(c) } else { .None }
+}
+
+pub fn Part.float(p: Part, name: str) -> Option<f32> {
+    if p.find(name) is .Some(a) && a.value is .Float(f) { .Some(f) } else { .None }
+}
+
+pub fn Part.tiles(p: Part) -> Option<TileDesc> {
+    if p.find("tiles") is .Some(a) && a.value is .Tiles(t) { .Some(t) } else { .None }
+}
+
+/// No problem is an error. Warnings are allowed.
+pub fn Header.is_valid(h: Header) -> bool {
+    for p in h.problems {
+        if p.severity == .Error { return false }
+    }
+    true
+}

@@ -1,0 +1,191 @@
+/// Reads a file's header and chunk offset tables, and nothing else.
+namespace exrpeek
+
+const FIRST_READ: u64 = 1 << 16
+/// Real headers are a few kilobytes. Embedded previews and scripts can reach megabytes.
+const MAX_HEADER: u64 = 1 << 26
+const TABLE_READ: u64 = 1 << 16
+
+/// Why nothing could be reported about a file's contents.
+@derive(Eq, Show)
+pub struct Failure { pub code: str, pub message: str }
+
+@derive(Copy, Eq, Show)
+pub struct Chunks { pub expected: u64, pub present: u64 }
+
+pub struct Contents {
+    pub header: exr.Header,
+    /// One entry per part. `None` means the header doesn't say how many chunks to expect.
+    pub chunks: Vec<Option<Chunks>>,
+    /// All full-size pixel data is there, and the file is not cut short. `None` means we can't tell.
+    pub complete: Option<bool>,
+}
+
+pub struct Report {
+    pub path: str,
+    pub file_size: u64,
+    pub contents: Result<Contents, Failure>,
+}
+
+/// Readable, follows the spec, and has all its pixel data.
+pub fn Report.is_healthy(r: Report) -> bool {
+    match r.contents {
+        .Ok(c) => c.header.is_valid() && c.complete != .Some(false),
+        .Err(_) => false,
+    }
+}
+
+pub fn inspect(path: str) -> Report needs { std.sys.Fs } {
+    let file_size: u64 = 0
+    let contents: Result<Contents, Failure> = try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        file_size = std.sys.Fs.size(fd)?
+        .Ok(read_contents(fd, file_size)?)
+    } catch {
+        std.sys.IoError { kind, .. } => .Err(io_failure(kind)),
+        Failure { code, message } => .Err(Failure { code, message }),
+    }
+    Report { path: path.clone(), file_size, contents }
+}
+
+priv fn io_failure(kind: std.sys.IoKind) -> Failure {
+    match kind {
+        .NotFound => Failure { code: "not_found", message: "No file at this path." },
+        .Denied | .NotPermitted => Failure { code: "denied", message: "No permission to read this file." },
+        .UnexpectedEof => Failure {
+            code: "changed_while_reading",
+            message: "The file got shorter while it was being read. Try again once it is written.",
+        },
+        _ => Failure { code: "io_error", message: "Reading failed: $kind." },
+    }
+}
+
+priv fn read_contents(fd: std.os.Fd, size: u64) -> Contents needs { std.sys.Fs } fails { std.sys.IoError, Failure } {
+    if size == 0 { fail Failure { code: "empty_file", message: "The file is 0 bytes long." } }
+    let header = read_header(fd, size)?
+    let (chunks, complete) = read_chunks(fd, size, mut header)?
+    Contents { header, chunks, complete }
+}
+
+/// Starts small and reads more only when the header needs it.
+priv fn read_header(fd: std.os.Fd, size: u64) -> exr.Header needs { std.sys.Fs } fails { std.sys.IoError, Failure } {
+    let want = FIRST_READ
+    loop {
+        let have = std.num.min(want, size)
+        let bytes = std.sys.Fs.read_exact_at(fd, 0, have)?
+        let parsed: Result<exr.Header, exr.Error> = try { .Ok(exr.parse(bytes)?) } catch { e => .Err(e) }
+        match move parsed {
+            .Ok(h) => return h,
+            .Err(.NeedMore) => {
+                if have == size {
+                    fail Failure { code: "truncated_header", message: "The file ends inside its header, at byte $size." }
+                }
+                if want >= MAX_HEADER {
+                    fail Failure { code: "header_too_large", message: "The header is longer than $MAX_HEADER bytes." }
+                }
+                want *= 4
+            },
+            .Err(.NotExr) => fail Failure { code: "not_exr", message: "This is not an OpenEXR file: the first bytes are wrong." },
+            .Err(.UnsupportedVersion { version }) => fail Failure {
+                code: "unsupported_version", message: "OpenEXR file version $version is not supported. Only 2 is.",
+            },
+            .Err(.Malformed { at, reason }) => fail Failure {
+                code: "bad_header", message: "The header is broken at byte $at: $reason.",
+            },
+            .Err(.TooMany { what, limit }) => fail Failure {
+                code: "bad_header", message: "The header has more than $limit $what.",
+            },
+        }
+    }
+}
+
+/// An offset of 0 marks a chunk that was never written. The last chunk's own size shows whether
+/// the end of the file is missing.
+priv fn read_chunks(
+    fd: std.os.Fd, size: u64, mut header: exr.Header,
+) -> (Vec<Option<Chunks>>, Option<bool>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<Option<Chunks>> = []
+    let at = header.size
+    let complete: Option<bool> = .Some(true)
+    let last: (u64, exr.Storage) = (0, .Unknown)
+    let cut_short = false
+
+    for i in 0..header.parts.len() {
+        // Later tables start where this one ends, so an unknown length hides the rest.
+        let .Some(expected) = header.parts[i].chunks else {
+            complete = .None
+            for _ in i..header.parts.len() { out.push(.None) }
+            break
+        }
+        let fits = std.num.min(expected, (size - at) / 8)
+        let present: u64 = 0
+        let full_size = exr.full_size_chunks(header.parts[i]) ?? expected
+        let full_size_present: u64 = 0
+        let row: u64 = 0
+        let done: u64 = 0
+        while done < fits {
+            let n = std.num.min(fits - done, TABLE_READ / 8)
+            let table = std.sys.Fs.read_exact_at(fd, at + done * 8, n * 8)?
+            let r = std.bytes.Reader.new(table)
+            while r.u64_le() is .Some(offset) {
+                row += 1
+                if offset == 0 { continue }
+                if offset >= size { cut_short = true; continue }
+                present += 1
+                if row <= full_size { full_size_present += 1 }
+                if offset > last.0 { last = (offset, header.parts[i].storage) }
+            }
+            done += n
+        }
+        if fits < expected { cut_short = true }
+        at += fits * 8
+        out.push(.Some(Chunks { expected, present }))
+        let gone = expected - present
+        if gone > 0 && full_size_present == std.num.min(full_size, expected) {
+            // Texture tools often leave out the smallest levels, and the image is still usable.
+            header.problems.push(exr.Problem {
+                code: "missing_mip_levels", severity: .Warning, part: .Some(i),
+                message: "The full-size image is all there, but $gone of $expected chunks for smaller levels are not.",
+            })
+        } else if gone > 0 {
+            complete = .Some(false)
+            header.problems.push(exr.Problem {
+                code: "missing_chunks", severity: .Error, part: .Some(i),
+                message: "$gone of $expected chunks are not in the file.",
+            })
+        }
+    }
+
+    if last.0 > 0 && !chunk_fits(fd, size, last.0, last.1, header.multipart)? { cut_short = true }
+    if cut_short {
+        complete = .Some(false)
+        header.problems.push(exr.Problem {
+            code: "truncated", severity: .Error, part: .None,
+            message: "The file ends before its pixel data does. It may be a partial copy or an unfinished render.",
+        })
+    }
+    (out, complete)
+}
+
+/// Does the chunk at `offset` end inside the file?
+priv fn chunk_fits(
+    fd: std.os.Fd, size: u64, offset: u64, storage: exr.Storage, multipart: bool,
+) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let part_number: u64 = if multipart { 4 } else { 0 }
+    let place: u64 = match storage { .Scanline | .DeepScanline => 4, _ => 16 }
+    let deep = storage is .DeepScanline | .DeepTiled
+    let head = part_number + place + if deep { 24 } else { 4 }
+    if head > size - offset { return false }
+    let bytes = std.sys.Fs.read_exact_at(fd, offset, head)?
+    let left = size - offset - head
+    let r = std.bytes.Reader.new(bytes)
+    let _ = r.skip(part_number + place)
+    if deep {
+        let table = r.u64_le() ?? std.u64.MAX
+        let samples = r.u64_le() ?? std.u64.MAX
+        return table <= left && samples <= left - table
+    }
+    let data = r.i32_le() ?? -1
+    data >= 0 && data.to_u64() <= left
+}

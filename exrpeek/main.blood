@@ -1,0 +1,87 @@
+namespace exrpeek
+
+/// Reports what is inside OpenEXR files as JSON, without reading pixels.
+@derive(cli.Command)
+@cli.Command(name: "exrpeek", version: "0.1.0", after_help: "Output: one JSON object per line and per file, or one object in all with --summary.\nA folder means every .exr file directly inside it.\n\nExit codes: 0 every file is readable, valid and complete; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  exrpeek beauty.1001.exr\n  exrpeek --summary renders/shot010\n  exrpeek --attr owner --attr comments beauty.1001.exr\n")
+pub struct Args {
+    @cli.Command(help: "One object for all files, grouping those whose headers match")
+    summary: bool,
+    @cli.Command(help: "Include every attribute, with text over 2000 bytes cut")
+    attrs: bool,
+    @cli.Command(help: "Include this attribute in full (repeatable)", value_name: "NAME")
+    attr: Vec<str>,
+    @cli.Command(help: "Indent the JSON")
+    pretty: bool,
+    @cli.Command(help: "Print the JSON Schema of the output and exit")
+    schema: bool,
+    @cli.Command(positional: true, help: "EXR files or folders", value_name: "PATH")
+    paths: Vec<str>,
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        run(cli.parse<Args>(std.os.args())?)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("exrpeek: $kind $path")
+            1
+        },
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("exrpeek: internal error: wrote invalid JSON")
+            1
+        },
+        u => cli.report(u),
+    }
+}
+
+pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    if args.schema {
+        std.sys.Stdio.write_out(OUTPUT_SCHEMA)?
+        return 0
+    }
+    if args.paths.is_empty() {
+        std.sys.Stdio.eprintln("exrpeek: give at least one file or folder, or --help")
+        return 2
+    }
+    let detail = Detail { all: args.attrs, names: args.attr.clone() }
+    let summary = Summary {}
+    let healthy = true
+    for path in args.paths {
+        let files = expand(path)
+        if files.is_empty() {
+            healthy = false
+            let failure = Failure { code: "no_exr_files", message: "This folder has no .exr files directly inside it." }
+            let r = Report { path: path.clone(), file_size: 0, contents: .Err(failure) }
+            if args.summary { summary.add(r) } else if !emit(report_json(r, detail), args.pretty)? { return 1 }
+        }
+        for file in files {
+            let r = inspect(file)
+            if !r.is_healthy() { healthy = false }
+            if args.summary { summary.add(r) } else if !emit(report_json(r, detail), args.pretty)? { return 1 }
+        }
+    }
+    if args.summary { let _ = emit(summary.to_json()?, args.pretty)? }
+    if healthy { 0 } else { 1 }
+}
+
+/// A folder's `.exr` files by name, or the path itself. `inspect` reports a path that can't be opened.
+priv fn expand(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return [path.clone()] }
+    let files = [
+        std.path.join(path, e.name) for e in entries
+        if e.kind != .Dir && is_exr(e.name)
+    ]
+    files.sort()
+    files
+}
+
+/// Writes one line. False means the reader has closed the pipe.
+priv fn emit(json: str, pretty: bool) -> bool needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let line = if pretty { std.json.format_pretty(json)? } else { json.clone() }
+    if !line.ends_with("\n") { line.push("\n") }
+    std.sys.Stdio.write_out_or_broken_pipe(line)?
+}
+
+priv fn is_exr(name: str) -> bool {
+    std.text.lower(name).ends_with(".exr")
+}

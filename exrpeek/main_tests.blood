@@ -1,0 +1,224 @@
+namespace exrpeek
+
+/// Runs the command on in-memory files and returns the exit code and standard output.
+priv fn output_of(args: Vec<str>, files: Vec<(str, Vec<u8>)>) -> (u8, str) {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        try {
+            for f in files {
+                std.sys.Fs.make_dir_all(std.path.parent(f.0)?)?
+                std.sys.Fs.write(f.0, f.1)?
+            }
+            let status = run(cli.parse<Args>(args)?)?
+            (status, std.sys.Stdio.Capture.stdout_text()?)
+        } catch {
+            std.sys.IoError { path, .. } => (99, "io error $path"),
+            std.json.Bad { .. } => (99, "bad json"),
+            std.Malformed { .. } => (99, "bad utf-8"),
+            NotFound { .. } => (99, "a file without a folder"),
+            cli.Usage { .. } => (99, "usage"),
+        }
+    }
+}
+
+priv fn peek(bytes: Vec<u8>) -> (u8, str) { output_of(["/a.exr"], [("/a.exr", bytes.clone())]) }
+
+priv fn plain() -> Vec<u8> { exr_fixtures.single(exr_fixtures.Spec {}) }
+
+test "prints one line for a healthy file" {
+    let (status, out) = peek(plain())
+    let size = plain().len()
+    let head = 8 + exr_fixtures.header(exr_fixtures.Spec {}).len()
+    assert status == 0
+    assert out == "{\"schema\":\"exrpeek/1\",\"path\":\"/a.exr\",\"ok\":true,\"valid\":true,\"complete\":true,\"file_size\":$size,\"header_size\":$head,\"multipart\":false,\"parts\":[{\"index\":0,\"width\":64,\"height\":40,\"data_window\":[0,0,63,39],\"timecode\":null,\"name\":null,\"view\":null,\"storage\":\"scanline\",\"display_window\":[0,0,63,39],\"compression\":\"zip\",\"pixel_aspect_ratio\":1.0,\"fps\":null,\"tiles\":null,\"layers\":[{\"name\":\"\",\"pixel_type\":\"half\",\"channels\":[\"B\",\"G\",\"R\"]}],\"chunks\":{\"expected\":3,\"present\":3}}],\"problems\":[]}\n"
+}
+
+test "no shortened copy ever looks healthy" {
+    let files = [
+        plain(),
+        exr_fixtures.single(exr_fixtures.Spec { tiles: .Some(exr_fixtures.Tiles { x: 32, y: 32, mode: 0 }), chunks: 4 }),
+        exr_fixtures.multi([
+            exr_fixtures.Spec { name: "a", part_type: "scanlineimage" },
+            exr_fixtures.Spec { name: "b", part_type: "deepscanline", compression: 0, height: 2, chunks: 2 },
+        ]),
+        exr_fixtures.single(exr_fixtures.Spec { tiles: .Some(exr_fixtures.Tiles { x: 32, y: 32, mode: 1 }), chunks: 10 }),
+    ]
+    provide { std.sys.MemFs } {
+        for bytes in files {
+            std.sys.Fs.write("/a.exr", bytes)?
+            assert inspect("/a.exr").is_healthy()
+            for cut in 0..bytes.len() {
+                std.sys.Fs.write("/a.exr", bytes.view_of()[0..cut].to_vec())?
+                assert !inspect("/a.exr").is_healthy()
+            }
+        }
+    }
+}
+
+test "finds chunks that were never written" {
+    let bytes = plain()
+    let table = 8 + exr_fixtures.header(exr_fixtures.Spec {}).len()
+    for i in 0..8u64 { bytes[table + 8 + i] = 0 }
+    let (status, out) = peek(bytes)
+    assert status == 1
+    assert out.contains("\"valid\":false,\"complete\":false")
+    assert out.contains("\"chunks\":{\"expected\":3,\"present\":2}")
+    assert out.contains("\"code\":\"missing_chunks\"")
+    assert !out.contains("\"code\":\"truncated\"")
+}
+
+test "missing small mip levels are a warning, missing full-size tiles an error" {
+    // 64x40 in 32x32 tiles: chunks 0 to 3 are full size, 4 to 9 are smaller levels.
+    let s = exr_fixtures.Spec { tiles: .Some(exr_fixtures.Tiles { x: 32, y: 32, mode: 1 }), chunks: 10 }
+    let table = 8 + exr_fixtures.header(s).len()
+    for gone in 0..10u64 {
+        let bytes = exr_fixtures.single(s)
+        for i in 0..8u64 { bytes[table + gone * 8 + i] = 0 }
+        let (status, out) = peek(bytes)
+        assert out.contains("\"chunks\":{\"expected\":10,\"present\":9}")
+        if gone < 4 {
+            assert status == 1
+            assert out.contains("\"complete\":false")
+            assert out.contains("\"code\":\"missing_chunks\"")
+        } else {
+            assert status == 0
+            assert out.contains("\"valid\":true,\"complete\":true")
+            assert out.contains("\"code\":\"missing_mip_levels\",\"severity\":\"warning\"")
+        }
+    }
+}
+
+test "completeness is unknown when the chunk count is" {
+    let (status, out) = peek(exr_fixtures.single(exr_fixtures.Spec { compression: 99 }))
+    assert status == 1
+    assert out.contains("\"complete\":null")
+    assert out.contains("\"chunks\":null")
+}
+
+test "explains files it cannot read" {
+    let cases: Vec<(Vec<u8>, str)> = [
+        ([], "empty_file"),
+        (std.bytes.of_str("hello"), "not_exr"),
+        ([0x76, 0x2f, 0x31, 0x01, 3, 0, 0, 0], "unsupported_version"),
+        ([0x76, 0x2f, 0x31, 0x01, 2], "truncated_header"),
+        ([0x76, 0x2f, 0x31, 0x01, 2, 0, 0, 0, 97, 0, 0], "bad_header"),
+    ]
+    for c in cases {
+        let (status, out) = peek(c.0.clone())
+        assert status == 1
+        assert out.contains("\"ok\":false,\"error\":{\"code\":\"${c.1}\"")
+    }
+    let (status, out) = output_of(["/missing.exr"], [])
+    assert status == 1
+    assert out.contains("\"code\":\"not_found\"")
+}
+
+test "one bad file does not hide the others" {
+    let (status, out) = output_of(["/bad.exr", "/a.exr"], [("/bad.exr", [1, 2, 3]), ("/a.exr", plain())])
+    assert status == 1
+    let lines = out.lines()
+    assert lines.len() == 2
+    assert lines[0].contains("not_exr")
+    assert lines[1].contains("\"ok\":true")
+}
+
+test "reads headers longer than the first read" {
+    for size in [65_000u64, 70_000, 300_000, 2_000_000] {
+        let extra = exr_fixtures.attribute("script", "string", Vec.filled(size, 65u8))
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("/a.exr", exr_fixtures.single(exr_fixtures.Spec { extra }))?
+            assert inspect("/a.exr").is_healthy()
+        }
+    }
+}
+
+test "shows attributes only when asked, and cuts long text only with --attrs" {
+    let extra = exr_fixtures.attribute("script", "string", Vec.filled(5000, 65u8))
+    let files: Vec<(str, Vec<u8>)> = [("/a.exr", exr_fixtures.single(exr_fixtures.Spec { extra }))]
+    let none = output_of(["/a.exr"], files)
+    assert !none.1.contains("attributes")
+    let all = output_of(["--attrs", "/a.exr"], files)
+    assert all.1.contains("\"name\":\"lineOrder\"")
+    assert all.1.contains("\"truncated\":true")
+    assert all.1.len() < 5000
+    let one = output_of(["--attr", "script", "/a.exr"], files)
+    assert !one.1.contains("\"name\":\"lineOrder\"")
+    assert !one.1.contains("truncated")
+    assert one.1.len() > 5000
+}
+
+test "a folder means its EXR files in order" {
+    let (status, out) = output_of(["/shot"], [
+        ("/shot/b.EXR", plain()), ("/shot/a.exr", plain()), ("/shot/notes.txt", [1]), ("/shot/deeper/c.exr", plain()),
+    ])
+    assert status == 0
+    let lines = out.lines()
+    assert lines.len() == 2
+    assert lines[0].contains("a.exr")
+    assert lines[1].contains("b.EXR")
+    let empty = output_of(["/shot"], [("/shot/notes.txt", [1])])
+    assert empty.0 == 1
+    assert empty.1.contains("no_exr_files")
+}
+
+test "a summary groups matching frames and singles out odd and broken ones" {
+    let files: Vec<(str, Vec<u8>)> = []
+    for i in 1001..1011u64 { files.push(("/s/a.$i.exr", plain())) }
+    // A tighter data window is normal from frame to frame.
+    let window = exr_fixtures.attribute("dataWindow", "box2i", exr_fixtures.ints([10, 0, 20, 39]))
+    files.push(("/s/a.1011.exr", exr_fixtures.single(exr_fixtures.Spec { without: "dataWindow", extra: window })))
+    files.push(("/s/a.1012.exr", exr_fixtures.single(exr_fixtures.Spec { compression: 2, chunks: 40 })))
+    files.push(("/s/a.1013.exr", []))
+    let (status, out) = output_of(["--summary", "/s"], files)
+    assert status == 1
+    assert out.lines().len() == 1
+    assert out.contains("\"files\":13,\"healthy\":12,\"unhealthy\":1,\"group_count\":2")
+    assert out.contains("\"count\":11,")
+    assert out.contains("a.1012.exr\",\"last\"")
+    assert out.contains("a.1013.exr\",\"codes\":[\"empty_file\"]")
+}
+
+test "a summary names each kind of problem once" {
+    // Both windows are inverted, which is two problems of one kind.
+    let (_, out) = output_of(["--summary", "/s"], [("/s/a.exr", exr_fixtures.single(exr_fixtures.Spec { width: 0 }))])
+    assert out.contains("\"codes\":[\"bad_window\"]")
+}
+
+test "a summary stays short however many files are bad" {
+    let files: Vec<(str, Vec<u8>)> = []
+    for i in 0..60u64 { files.push(("/s/$i.exr", [])) }
+    let (_, out) = output_of(["--summary", "/s"], files)
+    assert out.contains("\"unhealthy\":60")
+    assert out.split("empty_file").len() == 21
+}
+
+test "pretty output says the same thing" {
+    let files: Vec<(str, Vec<u8>)> = [("/a.exr", plain())]
+    let flat = output_of(["/a.exr"], files)
+    let pretty = output_of(["--pretty", "/a.exr"], files)
+    assert pretty.1.lines().len() > 10
+    assert std.json.Value.parse(pretty.1)? == std.json.Value.parse(flat.1)?
+}
+
+test "wrong usage exits 2 and the schema is valid JSON" {
+    assert output_of([], []).0 == 2
+    let (status, out) = output_of(["--schema"], [])
+    assert status == 0
+    let _ = std.json.Value.parse(out)?
+}
+
+test "damaged files never crash the command and always give valid JSON" (seed: u64, mut t: std.Tape) {
+    let whole = exr_fixtures.multi([
+        exr_fixtures.Spec { name: "a", part_type: "scanlineimage" },
+        exr_fixtures.Spec { name: "b", part_type: "deepscanline", compression: 0, height: 3, chunks: 3 },
+    ])
+    for _ in 0..60 {
+        let bytes = whole.clone()
+        for _ in 0..1 + t.pick(5) {
+            let at = t.pick(bytes.len())
+            bytes[at] = t.pick(256).to_u8()
+        }
+        let (status, out) = peek(bytes)
+        assert status < 2
+        let _ = std.json.Value.parse(out)?
+    }
+}

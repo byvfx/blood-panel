@@ -1,0 +1,168 @@
+/// Turns reports into the JSON that `--schema` describes.
+namespace exrpeek
+
+pub const SCHEMA_ID: str = "exrpeek/1"
+/// Most paths a summary lists under one heading. The counts are always complete.
+const MAX_LISTED: u64 = 20
+
+pub struct Detail {
+    /// List every attribute, with long text cut.
+    pub all: bool = false,
+    /// List these attributes in full.
+    pub names: Vec<str> = [],
+}
+
+/// One line for one file.
+pub fn report_json(r: Report, detail: Detail) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", SCHEMA_ID)
+    w.field_str("path", r.path)
+    w.field_bool("ok", r.contents.is_ok())
+    match r.contents {
+        .Err(e) => {
+            w.key("error")
+            write_failure(mut w, e)
+        },
+        .Ok(c) => {
+            w.field_bool("valid", c.header.is_valid())
+            w.field("complete", c.complete)
+            w.field_u64("file_size", r.file_size)
+            w.field_u64("header_size", c.header.size)
+            w.field_bool("multipart", c.header.multipart)
+            w.key("parts")
+            w.begin_array()
+            for i in 0..c.header.parts.len() { write_part(mut w, c.header.parts[i], i, c.chunks[i], detail) }
+            w.end_array()
+            w.key("problems")
+            w.begin_array()
+            for p in c.header.problems { p.write(mut w) }
+            w.end_array()
+        },
+    }
+    w.end_object()
+    w.finish()
+}
+
+priv fn write_failure(mut w: std.json.Writer, e: Failure) {
+    w.begin_object()
+    w.field_str("code", e.code)
+    w.field_str("message", e.message)
+    w.end_object()
+}
+
+priv fn write_part(mut w: std.json.Writer, p: exr.Part, index: u64, chunks: Option<Chunks>, detail: Detail) {
+    w.begin_object()
+    w.field_u64("index", index)
+    p.write_per_frame(mut w)
+    p.write_shared(mut w)
+    if chunks is .Some(c) {
+        w.key("chunks")
+        w.begin_object()
+        w.field_u64("expected", c.expected)
+        w.field_u64("present", c.present)
+        w.end_object()
+    } else {
+        w.field_null("chunks")
+    }
+    if detail.all || !detail.names.is_empty() {
+        w.key("attributes")
+        w.begin_array()
+        for a in p.attributes {
+            if detail.names.contains(a.name) {
+                a.write(mut w, std.u64.MAX)
+            } else if detail.all {
+                a.write(mut w, exr.MAX_TEXT)
+            }
+        }
+        w.end_array()
+    }
+    w.end_object()
+}
+
+priv struct Group { shared: str, count: u64, first: str, last: str }
+
+/// Many files as one object. Files whose headers match are counted together, so an odd frame in a
+/// sequence shows up as its own group.
+pub struct Summary {
+    priv files: u64 = 0,
+    priv healthy: u64 = 0,
+    priv groups: Vec<Group> = [],
+    priv index: Map<str, u64> = Map.new(),
+    priv unhealthy: Vec<str> = [],
+}
+
+pub fn Summary.add(mut s: Summary, r: Report) {
+    s.files += 1
+    if r.is_healthy() { s.healthy += 1 } else if s.unhealthy.len() < MAX_LISTED { s.unhealthy.push(unhealthy_json(r)) }
+    if r.contents is .Ok(c) {
+        let shared = shared_json(c.header)
+        if s.index.lookup(shared) is .Some(i) {
+            s.groups[i].count += 1
+            s.groups[i].last = r.path.clone()
+        } else {
+            s.index.insert(shared.clone(), s.groups.len())
+            s.groups.push(Group { shared, count: 1, first: r.path.clone(), last: r.path.clone() })
+        }
+    }
+}
+
+priv fn shared_json(h: exr.Header) -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    for p in h.parts {
+        w.begin_object()
+        p.write_shared(mut w)
+        w.end_object()
+    }
+    w.end_array()
+    w.finish()
+}
+
+/// The path and the codes, without the messages.
+priv fn unhealthy_json(r: Report) -> str {
+    let codes: Vec<str> = []
+    match r.contents {
+        .Err(e) => codes.push(e.code.clone()),
+        .Ok(c) => {
+            for p in c.header.problems {
+                if p.severity == .Error && !codes.contains(p.code) { codes.push(p.code.clone()) }
+            }
+        },
+    }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("path", r.path)
+    w.field("codes", codes)
+    w.end_object()
+    w.finish()
+}
+
+pub fn Summary.to_json(s: Summary) -> str fails { std.json.Bad } {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", SCHEMA_ID)
+    w.field_bool("summary", true)
+    w.field_u64("files", s.files)
+    w.field_u64("healthy", s.healthy)
+    w.field_u64("unhealthy", s.files - s.healthy)
+    w.field_u64("group_count", s.groups.len())
+    w.key("groups")
+    w.begin_array()
+    for i in 0..std.num.min(s.groups.len(), MAX_LISTED) {
+        let g = s.groups[i]
+        w.begin_object()
+        w.field_u64("count", g.count)
+        w.field_str("first", g.first)
+        w.field_str("last", g.last)
+        w.field_raw("parts", g.shared)?
+        w.end_object()
+    }
+    w.end_array()
+    w.key("unhealthy_files")
+    w.begin_array()
+    for u in s.unhealthy { w.raw(u)? }
+    w.end_array()
+    w.end_object()
+    w.finish()
+}

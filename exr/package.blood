@@ -1,0 +1,6 @@
+/// `exr`: reads OpenEXR headers from bytes. It never touches files and never decodes pixels.
+Package {
+    name: "exr"
+    test_deps: [Dep { name: "exr_fixtures" }]
+    caps: []
+}

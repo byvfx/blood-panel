@@ -1,0 +1,147 @@
+namespace exr_fixtures
+
+@derive(Copy)
+pub struct Tiles { pub x: u32, pub y: u32, pub mode: u8 }
+
+pub struct Spec {
+    pub name: str = "",
+    pub part_type: str = "",
+    pub width: i32 = 64,
+    pub height: i32 = 40,
+    pub compression: u8 = 3,
+    pub channels: Vec<str> = ["B", "G", "R"],
+    pub tiles: Option<Tiles> = .None,
+    /// Chunks to write. Work it out by hand: 40 lines of zip is 3.
+    pub chunks: u64 = 3,
+    /// Leave this attribute out.
+    pub without: str = "",
+    /// Ready-made attribute bytes to add at the end.
+    pub extra: Vec<u8> = [],
+}
+
+pub fn ints(values: [i32]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for v in values { out.push_u32_le(v.to_u32()) }
+    out
+}
+
+pub fn floats(values: [f32]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for v in values { out.push_u32_le(v.to_bits()) }
+    out
+}
+
+pub fn attribute(name: str, type_name: str, value: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_bytes(std.bytes.of_str(name))
+    out.push(0)
+    out.push_bytes(std.bytes.of_str(type_name))
+    out.push(0)
+    out.push_u32_le(value.len().to_u32())
+    out.push_bytes(value)
+    out
+}
+
+pub fn channel(name: str, pixel_type: i32, x_sampling: i32, y_sampling: i32) -> Vec<u8> {
+    let out = std.bytes.of_str(name)
+    out.push(0)
+    out.push_bytes(ints([pixel_type]))
+    out.push_bytes([0, 0, 0, 0])
+    out.push_bytes(ints([x_sampling, y_sampling]))
+    out
+}
+
+/// One part's attributes and the closing zero byte.
+pub fn header(s: Spec) -> Vec<u8> {
+    let channels: Vec<u8> = []
+    for c in s.channels { channels.push_bytes(channel(c, 1, 1, 1)) }
+    channels.push(0)
+    let window = ints([0, 0, s.width - 1, s.height - 1])
+    let list: Vec<(str, str, Vec<u8>)> = [
+        ("channels", "chlist", channels),
+        ("compression", "compression", [s.compression]),
+        ("dataWindow", "box2i", window.clone()),
+        ("displayWindow", "box2i", window),
+        ("lineOrder", "lineOrder", [0]),
+        ("pixelAspectRatio", "float", floats([1.0])),
+        ("screenWindowCenter", "v2f", floats([0.0, 0.0])),
+        ("screenWindowWidth", "float", floats([1.0])),
+    ]
+    if s.tiles is .Some(t) {
+        let desc: Vec<u8> = []
+        desc.push_u32_le(t.x)
+        desc.push_u32_le(t.y)
+        desc.push(t.mode)
+        list.push(("tiles", "tiledesc", desc))
+    }
+    if !s.name.is_empty() { list.push(("name", "string", std.bytes.of_str(s.name))) }
+    if !s.part_type.is_empty() {
+        list.push(("type", "string", std.bytes.of_str(s.part_type)))
+        list.push(("chunkCount", "int", ints([s.chunks.to_i32()])))
+    }
+    let out: Vec<u8> = []
+    for a in list {
+        if a.0 != s.without { out.push_bytes(attribute(a.0, a.1, a.2)) }
+    }
+    out.push_bytes(s.extra)
+    out.push(0)
+    out
+}
+
+/// The magic number and version field.
+pub fn start(flags: u32) -> Vec<u8> {
+    let out: Vec<u8> = [0x76, 0x2f, 0x31, 0x01]
+    out.push_u32_le(2 | flags)
+    out
+}
+
+/// A complete single-part file. Each chunk holds four bytes of made-up data.
+pub fn single(s: Spec) -> Vec<u8> {
+    let out = start(if s.tiles is .Some(_) { 0x200 } else { 0 })
+    out.push_bytes(header(s))
+    finish(mut out, [s.clone()], false)
+    out
+}
+
+/// A complete multipart file.
+pub fn multi(specs: Vec<Spec>) -> Vec<u8> {
+    let out = start(0x1000)
+    for s in specs { out.push_bytes(header(s)) }
+    out.push(0)
+    finish(mut out, specs, true)
+    out
+}
+
+/// Offset tables, then chunks.
+priv fn finish(mut out: Vec<u8>, specs: [Spec], multipart: bool) {
+    let total: u64 = 0
+    for s in specs { total += s.chunks }
+    let at = out.len() + total * 8
+    for s in specs {
+        for _ in 0..s.chunks {
+            out.push_u64_le(at)
+            at += chunk(s, 0, multipart).len()
+        }
+    }
+    for i in 0..specs.len() {
+        for _ in 0..specs[i].chunks { out.push_bytes(chunk(specs[i], i, multipart)) }
+    }
+}
+
+priv fn chunk(s: Spec, part: u64, multipart: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if multipart { out.push_u32_le(part.to_u32()) }
+    let place: u64 = if s.tiles is .Some(_) { 4 } else { 1 }
+    for _ in 0..place { out.push_u32_le(0) }
+    if s.part_type == "deepscanline" || s.part_type == "deeptile" {
+        // Offset table size, sample data size, unpacked size, then the first two.
+        out.push_u64_le(4)
+        out.push_u64_le(4)
+        out.push_u64_le(4)
+        out.push_bytes([1, 2, 3, 4, 5, 6, 7, 8])
+    } else {
+        out.push_u32_le(4)
+        out.push_bytes([1, 2, 3, 4])
+    }
+    out
+}

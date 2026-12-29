@@ -1,0 +1,3 @@
+Workspace {
+    members: ["framegaps", "exr", "exr_fixtures", "exrpeek"]
+}

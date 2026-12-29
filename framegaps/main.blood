@@ -1,0 +1,64 @@
+/// Reads file names on stdin, one per line, and prints the missing frame ranges.
+/// Expects one sequence named like `beauty.1001.exr`; other names are skipped.
+namespace framegaps
+
+@derive(Copy, Eq, Show)
+pub struct Gap { first: u64, last: u64 }
+
+/// The number between the last two dots, if there is one.
+pub fn frame_of(name: str) -> Option<u64> {
+    let parts = name.trim().split(".")
+    if parts.len() < 3 { return .None }
+    try {
+        .Some(std.num.parse_u64(parts[parts.len() - 2])?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow {} => .None,
+    }
+}
+
+pub fn frames_in(listing: str) -> Vec<u64> {
+    let frames: Vec<u64> = []
+    for line in listing.lines() {
+        if frame_of(line) is .Some(n) { frames.push(n) }
+    }
+    frames
+}
+
+/// Missing ranges between the lowest and highest frame. Order and duplicates don't matter.
+pub fn gaps(frames: Vec<u64>) -> Vec<Gap> {
+    let sorted = frames.clone()
+    sorted.sort()
+    let found: Vec<Gap> = []
+    if sorted.is_empty() { return found }
+    let previous = sorted[0]
+    for frame in sorted {
+        if frame > previous + 1 {
+            found.push(Gap { first: previous + 1, last: frame - 1 })
+        }
+        previous = frame
+    }
+    found
+}
+
+pub fn report(frames: Vec<u64>) -> str {
+    if frames.is_empty() { return "no frames found\n" }
+    let missing = gaps(frames)
+    if missing.is_empty() { return "no gaps\n" }
+    let out = ""
+    for gap in missing {
+        if gap.first == gap.last {
+            out.push("missing ${gap.first}\n")
+        } else {
+            out.push("missing ${gap.first}-${gap.last}\n")
+        }
+    }
+    out
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        let listing = std.sys.Stdio.read_all_bytes(std.u64.MAX)?.to_str()?
+        std.sys.Stdio.write_out(report(frames_in(listing)))?
+    }
+}
