@@ -24,7 +24,8 @@ blood guide list       # all topics
 ```
 
 Coding agents don't know Blood from their training yet. Have yours read `blood guide` first, and run `blood check` after
-every edit. The compiler's messages usually say how to fix the problem.
+every edit. The compiler's messages usually say how to fix the problem. We [tried this with four models](model-test.md), and
+all four wrote a working program.
 
 ## Read in this order
 
@@ -103,6 +104,7 @@ Then add `"*.blend1"` to the `BACKUPS` list in `strays/rules.blood`, and run it 
 | `std.path.is_abs` says no to `C:\work` | It knows only Unix paths. Use `std.path.is_abs_in(std.path.host_flavor(), p)` |
 | A program that times out raises an error | On Windows you get an `IoError` of kind `.TimedOut`. `timed_out` isn't set |
 | Tests pass in memory but the program fails on Windows | In-memory files use Unix paths. Test paths on a real temporary folder too |
+| `std.sys.Fs.list` leaves out a file on Windows | It skips names with broken Unicode (half a surrogate pair) without an error. `list_lossless` should report them, but doesn't on Windows. Only calling Windows directly does. Such names are rare, but `exrpeek` and `framegaps` miss them too |
 | A `.cmd` or `.bat` file won't start | Run it through `cmd /c` |
 | A tool waits forever when started without input | It is reading standard input. Check `std.sys.Stdio.is_tty(0)` first |
 

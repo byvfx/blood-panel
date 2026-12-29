@@ -87,7 +87,7 @@ The four repo checkers use the current folder's repo unless you name another one
 | `exr` | The OpenEXR header parser behind it: no file access, no dependencies |
 | `exr_fixtures` | Builds small EXR files for tests |
 | `framegaps` | The frame finder, and the easiest code to start reading |
-| `docs` | The two guides |
+| `docs` | The guides, and the test with AI models |
 | `tools` | Scripts that check everything, and the [docs site](tools/site/README.md) |
 
 Ideas for more, and what we learned, are in [IDEAS.md](IDEAS.md).
