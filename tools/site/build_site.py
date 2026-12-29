@@ -1,0 +1,177 @@
+"""Builds the docs site from docs/, IDEAS.md and the captured output in specimens.json.
+
+    python tools/site/build_site.py [OUT]     # writes _site/, and fails on a broken link between its pages
+
+Needs the `markdown` package. The result is plain HTML, CSS and JS for any static host.
+"""
+import html, json, pathlib, re, shutil, sys
+
+import markdown
+
+HERE = pathlib.Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+GITHUB = "https://github.com/byvfx/blood-panel"
+e = html.escape
+
+NAV = [("index.html", "Home"), ("tools.html", "The panel"), ("production.html", "Use it"), ("learn-blood.html", "Learn Blood"), ("notes.html", "Lab notes")]
+# Name, cap colour, how full the tube is, what it tests, one line about it, how to run it.
+TOOLS = [
+    ("strays", "#8e6bbf", 62, "Foreign bodies: files that shouldn't be in git", "Finds passwords, backups, build outputs, renders and huge files that ended up in git.", "strays"),
+    ("docdrift", "#e0a526", 74, "Memory: do the docs still match the repo?", "Finds docs that forgot what the repo looks like: broken links, missing folders, flags that don't exist.", "docdrift --command mytool=.\\mytool.exe"),
+    ("branchsweep", "#3f9a5f", 50, "Dead tissue: branches and worktrees to clear out", "Finds branches, worktrees and stashes that nobody needs any more, and gives you the git command to look or clean up.", "branchsweep --days 30"),
+    ("mutant", "#d8483e", 82, "Immune response: do the tests notice broken code?", "Breaks your code on purpose, in a copy, to see whether your tests notice.", 'mutant --test "python -m pytest -q"'),
+    ("exrpeek", "#4b86c9", 58, "X-ray: what is inside an EXR, and is it whole?", "Looks inside OpenEXR files without reading pixels, and spots broken and half-copied ones.", "exrpeek --summary renders\\shot010"),
+    ("framegaps", "#8b9096", 69, "Cell count: are any frames missing?", "Counts the frames of every sequence in a folder and names the ones that never arrived.", "framegaps renders\\shot010"),
+]
+
+
+# Where a long name may break on a narrow screen.
+LABELS = {"branchsweep": "branch<wbr>sweep", "framegaps": "frame<wbr>gaps"}
+
+
+def rows(tool, report):
+    """What a report says, as (code, where, message, command)."""
+    if tool == "exrpeek":
+        texts = {"missing_chunks": "Pixel data is missing.", "truncated": "The file ends too early."}
+        return [(c, f["path"], texts[c], None) for f in report["unhealthy_files"] for c in f["codes"]]
+    if tool == "framegaps":
+        return [("missing", s["name"], f"Frames {g['first']} to {g['last']} are missing.", None) for s in report["sequences"] for g in s["missing"]]
+    return [(f["code"], f["path"] + (f":{f['line']}" if "line" in f else ""), f["message"], f.get("command")) for f in report["findings"]]
+
+
+def tube(cap, fill):
+    """A blood tube with a coloured cap. The level goes from 0 to 100."""
+    top = 196 - fill * 1.25
+    return f'''<svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 {top:.0f}q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="{top:.0f}" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="{cap}"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg>'''
+
+
+def report_html(tool, about, specimen, level="h2"):
+    report = specimen["report"]
+    body = "".join(
+        f'<tr><td data-l="Result"><code>{e(c).replace("_", "_<wbr>")}</code></td><td data-l="Where">{e(w)}</td><td data-l="Remark">{e(m)}'
+        + (f"<pre><code>{e(cmd)}</code></pre>" if cmd else "") + '</td><td data-l="Flag"><b class="high">High</b></td></tr>' for c, w, m, cmd in rows(tool, report))
+    return f'''<{level}>{e(tool)}</{level}><p>{e(about)}</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody>{body}</tbody></table>
+<details><summary>What the program prints</summary><pre><code>{e(json.dumps(report, ensure_ascii=False))}</code></pre></details>'''
+
+
+def page(name, title, about, body, script=False):
+    nav = "".join(f'<a href="{h}"{" aria-current=page" if h == name else ""}>{t}</a>' for h, t in NAV)
+    return f'''<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{e(title)}</title><meta name="description" content="{e(about, quote=True)}">
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css"></head><body>
+<header class="band"><a class="brand" href="index.html">{DROP}blood-panel</a><nav aria-label="Pages">{nav}<a href="{GITHUB}">GitHub</a></nav></header>
+{body}
+<footer class="band"><p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, an early pre-alpha language, and tested only on Windows 11. <a href="production.html#how-far-to-trust-them">How far to trust it</a>. MIT licence. No real blood was drawn.</p></footer>
+{'<script src="site.js"></script>' if script else ""}</body></html>
+'''
+
+
+DROP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 6 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7 7-13Z"/></svg>'
+
+
+def prose(source, text):
+    """Markdown from the repo. Links to other files lead to this site's pages if they have one, and otherwise to GitHub."""
+    pages = {"docs/production.md": "production.html", "docs/learn-blood.md": "learn-blood.html", "IDEAS.md": "notes.html", "README.md": "index.html"}
+    folder = pathlib.PurePosixPath(source).parent
+
+    def link(m):
+        target, _, part = m[1].partition("#")
+        if not target or "://" in target: return m[0]
+        parts = []
+        for p in (folder / target).parts:
+            if p == "..": parts.pop()
+            else: parts.append(p)
+        path = "/".join(parts)
+        if not (REPO / path).exists(): sys.exit(f"{source}: the link {m[1]} leads nowhere")
+        if path == "README.md" and part: return f'href="{GITHUB}#{part}"'
+        to = pages.get(path) or f"{GITHUB}/{'tree' if (REPO / path).is_dir() else 'blob'}/main/{path}"
+        return f'href="{to}{"#" + part if part else ""}"'
+
+    md = markdown.Markdown(extensions=["tables", "fenced_code", "sane_lists", "toc"], extension_configs={"toc": {"toc_depth": "2-2"}})
+    out = re.sub(r'href="([^"]+)"', link, md.convert(text))
+    out = out.replace("<table>", '<div class="scroll"><table>').replace("</table>", "</table></div>")
+    toc = "".join(f'<a href="#{t["id"]}">{t["name"]}</a>' for t in md.toc_tokens)
+    return out, toc
+
+
+def doc_page(name, source, text, about):
+    title = text.split("\n", 1)[0].lstrip("# ")
+    body, toc = prose(source, text)
+    return page(name, f"{title} · blood-panel", about, f'<div class="band doc"><nav class="toc" aria-label="On this page">{toc}</nav><main>{body}</main></div>')
+
+
+def home(specimens):
+    tubes = "".join(f'<li><button type="button" aria-pressed="{str(i == 0).lower()}" data-tool="{n}">{tube(cap, fill)}<span>{LABELS.get(n, n)}</span></button></li>' for i, (n, cap, fill, *_) in enumerate(TOOLS))
+    reports = "".join(f'<section id="r-{n}">{report_html(n, about, specimens[n])}</section>' for n, _, _, _, about, _ in TOOLS)
+    order = "".join(f'<tr><td><a href="tools.html#{n}">{n}</a></td><td>{test}</td></tr>' for n, _, _, test, *_ in TOOLS)
+    return page("index.html", "blood-panel: blood work for your repo", "Six small command-line tools written in Blood. Four check any git repo for clutter and gaps, two check VFX image sequences.", f'''
+<main><section class="band hero"><div><h1>Blood work for your repo</h1>
+<p>Six small command-line tools that tell you what is wrong. Like any blood test, they only report: the treatment is up to you.</p></div>
+<ul class="rack">{tubes}</ul></section>
+<section class="band lab"><div class="sheet"><dl><div><dt>Patient</dt><dd>A repo and a shot, made ill on purpose</dd></div><div><dt>Normal range</dt><dd>0 findings</dd></div><div><dt>Lab</dt><dd>The real programs, run on both</dd></div></dl>
+<div id="reports" aria-live="polite">{reports}</div></div></section>
+<section class="band split" id="mutant-toy"><div><h2>Why break code on purpose?</h2>
+<p>Tests that pass prove little if they would also pass on broken code. <code>mutant</code> finds out: it breaks one thing at a time and runs your tests again.</p>
+<p>Try it. Click a highlighted part of this function to break it, and watch the tests.</p><p id="verdict" aria-live="polite"></p></div>
+<div class="toy"><pre id="toy-code"></pre><ul id="toy-tests"></ul><button type="button" class="btn" id="toy-add">Add the missing test</button></div></section>
+<section class="band red split"><div><h2>Get tested</h2><p>You need 64-bit Windows, git, <a href="https://github.com/anomalyco/blood/blob/v0.0.26/docs/windows-bootstrap.md#install-it">Blood 0.0.26</a>, LLVM and Visual Studio's C++ tools. The <a href="{GITHUB}#quick-start">README</a> has the details.</p></div>
+<pre><code>git clone {GITHUB}.git
+cd blood-panel
+blood build strays.main -o strays.exe
+.\\strays.exe C:\\path\\to\\your\\repo</code></pre></section>
+<section class="band split"><div><h2>Bedside manner</h2><ul class="plain"><li><b>Look, don't touch.</b> No tool edits or deletes anything in what it checks. For the four repo checkers, the tests prove it by comparing every file before and after.</li>
+<li><b>Made for machines.</b> One line of JSON, and an exit code: 0 clean, 1 findings, 2 could not check.</li>
+<li><b>Works offline.</b> No tool uses the network, or lets git download anything.</li>
+<li><b>Second opinion advised.</b> Blood is very young. <a href="production.html#how-far-to-trust-them">Read how far to trust it</a> first.</li></ul></div>
+<div class="scroll"><table><caption>The full panel</caption><tbody>{order}</tbody></table></div></section></main>''', script=True)
+
+
+def tools_page(specimens):
+    parts = "".join(f'''<section class="tool" id="{n}">{tube(cap, fill)}<div>{report_html(n, about, specimens[n])}
+<h3>Order this test</h3><pre><code>{e(run)}</code></pre><details><summary>All options</summary><pre><code>{e(specimens[n]["help"])}</code></pre></details></div></section>''' for n, cap, fill, _, about, run in TOOLS)
+    jump = "".join(f'<a href="#{n}">{n}</a>' for n, *_ in TOOLS)
+    return page("tools.html", "The panel · blood-panel", "What each of the six tools finds, with real output and every option.", f'<div class="band doc"><nav class="toc" aria-label="Tools">{jump}</nav><main><h1>The panel</h1><p>What each tool found in the same planted samples. The results are real: a script runs the programs and saves what they print.</p>{parts}</main></div>')
+
+
+def notes_text():
+    ideas = (REPO / "IDEAS.md").read_text(encoding="utf-8")
+    learned = re.search(r"^## What we've learned so far\n(.*?)(?=^## )", ideas, re.S | re.M)[1]
+    return f"# Lab notes\n\n{learned.strip()}\n\n## What could come next\n\nThe [project ideas](https://github.com/byvfx/blood-panel/blob/main/IDEAS.md) are in the repo.\n".replace("From `framegaps`", "## The language\n\nFrom `framegaps`").replace("From the repo checkers,", "## Testing\n\nFrom the repo checkers,").replace("From the review of", "## Git and Python surprises\n\nFrom the review of")
+
+
+def check_links(out):
+    pages = {p.name: p.read_text(encoding="utf-8") for p in out.glob("*.html")}
+    for name, text in pages.items():
+        for target in re.findall(r'(?:href|src)="([^"]+)"', text):
+            if "://" in target: continue
+            file, _, part = target.partition("#")
+            if file and not (out / file).exists(): sys.exit(f"{name}: {target} doesn't exist")
+            if part and f'id="{part}"' not in pages[file or name]: sys.exit(f"{name}: {target} has no such section")
+    print(f"ok: {len(pages)} pages in {out}, no broken links between them")
+
+
+def main():
+    out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else REPO / "_site").resolve()
+    if out.exists() and any(out.iterdir()) and not (out / "style.css").exists(): sys.exit(f"{out} holds something else")
+    shutil.rmtree(out, ignore_errors=True)
+    shutil.copytree(HERE / "static", out)
+    (out / ".nojekyll").touch()
+    specimens = json.loads((HERE / "specimens.json").read_text(encoding="utf-8"))
+    read = lambda p: (REPO / p).read_text(encoding="utf-8")
+    pages = {
+        "index.html": home(specimens), "tools.html": tools_page(specimens),
+        "production.html": doc_page("production.html", "docs/production.md", read("docs/production.md"), "The tools in git hooks, CI and coding agents, and what each one can't do."),
+        "learn-blood.html": doc_page("learn-blood.html", "docs/learn-blood.md", read("docs/learn-blood.md"), "A tour of small, real programs for people new to the Blood language."),
+        "notes.html": doc_page("notes.html", "NOTES.md", notes_text(), "What we learned about Blood, git and Python while making the tools."),
+    }
+    for name, text in pages.items(): (out / name).write_text(text, encoding="utf-8", newline="\n")
+    check_links(out)
+
+
+main()

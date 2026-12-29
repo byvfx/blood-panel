@@ -1,0 +1,191 @@
+{
+ "strays": {
+  "report": {
+   "schema": "strays/1",
+   "repo": "C:/work/demo",
+   "clean": false,
+   "checked": 8,
+   "size_unknown": 0,
+   "findings": [
+    {
+     "code": "secret_name",
+     "path": ".env",
+     "message": "The name suggests a password, key or token. Check what is inside."
+    },
+    {
+     "code": "render_data",
+     "path": "assets/plate.1001.exr",
+     "message": "This looks like a render or a simulation cache."
+    },
+    {
+     "code": "ignored_but_tracked",
+     "path": "debug.log",
+     "message": ".gitignore says to leave this out, but git still tracks it."
+    },
+    {
+     "code": "backup_file",
+     "path": "src/price.py.bak",
+     "message": "This looks like a backup or temporary copy."
+    }
+   ]
+  },
+  "help": "Finds files that shouldn't be in git.\n\nUsage: strays [OPTIONS] [REPO]\n\nArguments:\n  [REPO]  Repo to check (default: the current folder)\n\nOptions:\n      --allow <PATTERN>  Leave out files matching this pattern (repeatable); * is any text, and a\n                         pattern without / is a file name\n      --max-mb <N>       Report files over this many megabytes (default 5)\n  -h, --help             Print help\n  -V, --version          Print version\n\nLooks at the files git tracks, staged ones included, and reports build outputs, backups,\nsystem files, renders, names that look like secrets, ignored files and very large files.\nIt never changes the repo. In a subfolder it still checks the whole repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  strays\n  strays --allow \"tests/*.exr\" --max-mb 20 C:\\work\\game\n"
+ },
+ "docdrift": {
+  "report": {
+   "schema": "docdrift/1",
+   "repo": "C:/work/demo",
+   "clean": false,
+   "checked": 1,
+   "findings": [
+    {
+     "code": "broken_link",
+     "path": "README.md",
+     "line": 4,
+     "message": "The link docs/setup.md leads to docs/setup.md, which git doesn't track."
+    },
+    {
+     "code": "unknown_flag",
+     "path": "README.md",
+     "line": 6,
+     "message": "The help of strays doesn't mention --fix."
+    },
+    {
+     "code": "unmentioned_folder",
+     "path": "README.md",
+     "message": "The README lists 2 of the 3 top folders, but not assets."
+    }
+   ]
+  },
+  "help": "Finds docs that no longer match the repo.\n\nUsage: docdrift [OPTIONS] [REPO]\n\nArguments:\n  [REPO]  Repo to check (default: the current folder)\n\nOptions:\n      --skip <PATTERN>          Leave out docs matching this pattern (repeatable); * is any text,\n                                and a pattern without / is a file name\n      --command <NAME=PROGRAM>  Check this command's flags against its help (repeatable)\n  -h, --help                    Print help\n  -V, --version                 Print version\n\nChecks the Markdown files git tracks:\n  broken_link          a link to a file or folder that git doesn't track\n  unmentioned_folder   a top folder missing from a README that names most of them\n  unknown_flag         a command with a flag that its own help doesn't mention\n\nFlags are checked only for commands you name with --command, because docdrift has to run them.\n--command NAME=PROGRAM runs PROGRAM --help. With arguments, PROGRAM is run exactly as given.\n\nIt never changes the repo. In a subfolder it still checks the whole repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  docdrift\n  docdrift --skip \"docs/archive/*\" --command exrpeek=./exrpeek.exe\n  docdrift --command \"blood test=blood test -h\" C:\\work\\app\n"
+ },
+ "branchsweep": {
+  "report": {
+   "schema": "branchsweep/1",
+   "repo": "C:/work/demo",
+   "clean": false,
+   "checked": 6,
+   "findings": [
+    {
+     "code": "merged_worktree",
+     "path": "C:/work/demo-logo",
+     "message": "Its branch new-logo is fully in main. Removing the folder would also delete files that git ignores: .env.local. Move what you need first."
+    },
+    {
+     "code": "merged_branch",
+     "path": "login-page",
+     "message": "Every commit is in main.",
+     "command": "git -C C:/work/demo branch -d login-page"
+    },
+    {
+     "code": "merged_branch",
+     "path": "new-logo",
+     "message": "Every commit is in main. Remove its worktree first.",
+     "command": "git -C C:/work/demo branch -d new-logo"
+    },
+    {
+     "code": "old_branch",
+     "path": "old-idea",
+     "message": "Its last commit is 300 days old and isn't in main.",
+     "command": "git -C C:/work/demo log --oneline main..old-idea"
+    }
+   ]
+  },
+  "help": "Finds leftover branches, worktrees and stashes.\n\nUsage: branchsweep [OPTIONS] [REPO]\n\nArguments:\n  [REPO]  Repo to check (default: the current folder)\n\nOptions:\n      --base <BRANCH>  The branch finished work goes into (default: the remote's default branch,\n                       main or master)\n      --days <N>       Report unmerged branches and stashes untouched for more than this many days\n                       (default 90)\n  -h, --help           Print help\n  -V, --version        Print version\n\nReports merged and abandoned branches, worktrees that are finished with, and old stashes.\nMost findings have a command for you to run. branchsweep never runs them. When a branch still\nhas commits of its own, the command shows them instead of deleting the branch. A worktree with ignored files other\nthan caches gets no command, because git would delete those files without asking.\n\nIt works from what git knows locally, so run git fetch --prune first.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  branchsweep\n  branchsweep --base origin/develop --days 30 C:\\work\\game\n"
+ },
+ "mutant": {
+  "report": {
+   "schema": "mutant/1",
+   "repo": "C:/work/demo",
+   "clean": false,
+   "possible": 1,
+   "tried": 1,
+   "caught": 0,
+   "timed_out": 0,
+   "invalid": 0,
+   "findings": [
+    {
+     "code": "survived",
+     "path": "src/price.py",
+     "line": 2,
+     "message": "No test noticed when `>=` became `>`."
+    }
+   ]
+  },
+  "help": "Breaks code on purpose, in copies, and reports what the tests don't notice.\n\nUsage: mutant [OPTIONS] --test <COMMAND> [REPO]\n\nArguments:\n  [REPO]  Repo to check (default: the current folder)\n\nOptions:\n      --test <COMMAND>   Command that runs the tests\n      --build <COMMAND>  Command that checks whether the code builds, so changes that don't build\n                         aren't counted\n      --only <PATTERN>   Break only files matching this pattern (repeatable); * is any text, and a\n                         pattern without / is a file name\n      --limit <N>        Try at most this many changes, spread over the code (default 40)\n      --jobs <N>         Copies to work in at the same time (default 4)\n      --work <FOLDER>    Folder for the copies (default: the temporary folder)\n  -h, --help             Print help\n  -V, --version          Print version\n\nMakes small changes such as == to !=, one at a time, and runs the tests after each. A change\nthat no test notices is reported as survived: a test is missing there, or the change makes no\ndifference.\n\nIt works in temporary copies outside the repo and deletes them afterwards. It compares\nchecksums to prove that the repo didn't change. The copies hold tracked and new files, but\nnothing that .gitignore leaves out, and no .git folder.\n\nCommands are split at spaces and run without a shell. For a script, use cmd /c.\n\nExit codes: 0 every change was noticed, 1 some survived, 2 could not check.\n\nExamples:\n  mutant --test \"cargo test\" --build \"cargo check\" --only \"src/parse.rs\"\n  mutant --test \"blood test --engine native\" --build \"blood check\" --limit 60 C:\\work\\app\n"
+ },
+ "exrpeek": {
+  "report": {
+   "schema": "exrpeek/1",
+   "summary": true,
+   "files": 4,
+   "healthy": 3,
+   "unhealthy": 1,
+   "group_count": 1,
+   "groups": [
+    {
+     "count": 4,
+     "first": "C:/work/shot010/beauty.1001.exr",
+     "last": "C:/work/shot010/beauty.1006.exr",
+     "parts": [
+      {
+       "name": null,
+       "view": null,
+       "storage": "scanline",
+       "display_window": [
+        0,
+        0,
+        15,
+        7
+       ],
+       "compression": "none",
+       "pixel_aspect_ratio": 1.0,
+       "fps": null,
+       "tiles": null,
+       "layers": [
+        {
+         "name": "",
+         "pixel_type": "half",
+         "channels": [
+          "Y"
+         ]
+        }
+       ]
+      }
+     ]
+    }
+   ],
+   "unhealthy_files": [
+    {
+     "path": "C:/work/shot010/beauty.1006.exr",
+     "codes": [
+      "missing_chunks",
+      "truncated"
+     ]
+    }
+   ]
+  },
+  "help": "Reports what is inside OpenEXR files as JSON, without reading pixels.\n\nUsage: exrpeek [OPTIONS] [PATH]...\n\nArguments:\n  [PATH]...  EXR files or folders\n\nOptions:\n      --summary      One object for all files, grouping those whose headers match\n      --attrs        Include every attribute, with text over 2000 bytes cut\n      --attr <NAME>  Include this attribute in full (repeatable)\n      --pretty       Indent the JSON\n      --schema       Print the JSON Schema of the output and exit\n  -h, --help         Print help\n  -V, --version      Print version\n\nOutput: one JSON object per line and per file, or one object in all with --summary.\nA folder means every .exr file directly inside it.\n\nExit codes: 0 every file is readable, valid and complete; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  exrpeek beauty.1001.exr\n  exrpeek --summary renders/shot010\n  exrpeek --attr owner --attr comments beauty.1001.exr\n"
+ },
+ "framegaps": {
+  "report": {
+   "schema": "framegaps/1",
+   "clean": false,
+   "sequences": [
+    {
+     "name": "C:/work/shot010/beauty.#.exr",
+     "first": 1001,
+     "last": 1006,
+     "frames": 4,
+     "missing": [
+      {
+       "first": 1003,
+       "last": 1004
+      }
+     ]
+    }
+   ]
+  },
+  "help": "Finds missing frames in image sequences.\n\nUsage: framegaps [FOLDER]...\n\nArguments:\n  [FOLDER]...  Folders to check, without their subfolders\n\nOptions:\n  -h, --help     Print help\n  -V, --version  Print version\n\nWithout a folder it reads file names from standard input, one per line. It goes by names such as\nbeauty.1001.exr and beauty_1001.exr, and never opens the files. It can't know about frames missing\nbefore the first or after the last one, so compare those two with the shot's range.\n\nExit codes: 0 no gaps, 1 frames are missing, 2 could not check, or no frames found.\n\nExamples:\n  framegaps renders/shot010\n  git ls-files | framegaps\n"
+ }
+}

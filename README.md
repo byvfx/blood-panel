@@ -1,8 +1,10 @@
-# blood-tests
+# blood-panel
 
-Six small command-line tools written in [Blood](https://github.com/anomalyco/blood), a new programming language. We made
-them to find out how well Blood works for real jobs. Four check any git repo for clutter and gaps, and two are for VFX
-image sequences.
+Like a blood panel at the doctor's: six tests that say what is wrong, and leave the treatment to you.
+
+These are small command-line tools written in [Blood](https://github.com/anomalyco/blood), a new programming language. We
+made them to find out how well Blood works for real jobs. Four check any git repo for clutter and gaps, and two are for
+VFX image sequences.
 
 | Tool | What it finds |
 |---|---|
@@ -13,7 +15,8 @@ image sequences.
 | `exrpeek` | What is inside OpenEXR files, and which are broken or incomplete |
 | `framegaps` | Missing frames in image sequences |
 
-**New here?** Pick a guide:
+**New here?** Pick a guide, or see the same pages with a rack of clickable test tubes on the
+[docs site](https://byvfx.github.io/blood-panel/):
 
 - [Use the tools in earnest](docs/production.md): git hooks, CI, coding agents, and what each tool can't do.
 - [Learn Blood from this repo](docs/learn-blood.md): what to read first, a first change to make, and the traps we hit.
@@ -85,7 +88,7 @@ The four repo checkers use the current folder's repo unless you name another one
 | `exr_fixtures` | Builds small EXR files for tests |
 | `framegaps` | The frame finder, and the easiest code to start reading |
 | `docs` | The two guides |
-| `tools` | Scripts that check everything |
+| `tools` | Scripts that check everything, and the [docs site](tools/site/README.md) |
 
 Ideas for more, and what we learned, are in [IDEAS.md](IDEAS.md).
 

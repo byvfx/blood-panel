@@ -6,3 +6,4 @@ target/
 *.dll
 *.wasm
 dist/
+_site/

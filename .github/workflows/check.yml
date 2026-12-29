@@ -31,6 +31,13 @@ jobs:
           "$env:LOCALAPPDATA\Programs\Blood\bin" >> $env:GITHUB_PATH
       - name: Check, test and build
         run: tools/check.ps1
+      - name: Build the docs site
+        run: |
+          pip install markdown==3.4.1
+          if ($LASTEXITCODE) { exit 1 }
+          python tools/site/capture.py dist --check
+          if ($LASTEXITCODE) { exit 1 }
+          python tools/site/build_site.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: programs-windows-x86_64
