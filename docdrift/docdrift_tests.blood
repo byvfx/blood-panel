@@ -1,0 +1,216 @@
+namespace docdrift
+
+priv fn targets(text: str) -> Vec<str> { [l.target.clone() for l in read_doc(text).links] }
+
+priv fn commands(text: str) -> Vec<str> { [s.text.clone() for s in read_doc(text).snippets] }
+
+priv fn tree() -> Tree { Tree.new(["README.md", "docs/My Guide.md", "docs/a(1).md", "src/core/main.rs", ".github/ci.yml"]) }
+
+priv fn broken(doc: str, target: str) -> bool {
+    !check_links(doc, [Link { line: 1, target: target.clone() }], tree()).is_empty()
+}
+
+test "finds every way to write a link" {
+    assert targets("see [a](x.md) and ![b](img/y.png \"Title\")") == ["x.md", "img/y.png"]
+    assert targets("[a](<my file.md>) [b](f(1).md)") == ["my file.md", "f(1).md"]
+    // Text with spaces or no closing bracket isn't a link.
+    assert targets("[a](one two) [b](x.md") == []
+    assert targets("not a reference]: x.md") == []
+    assert targets("[ref]: docs/x.md \"T\"\n[^1]: just a note") == ["docs/x.md"]
+    assert targets("<img src=\"a.png\"> <a href=\"b.md\">") == ["a.png", "b.md"]
+    assert targets("[`code`](x.md)") == ["x.md"]
+}
+
+test "skips links in code and comments" {
+    assert targets("```md\n[a](x.md)\n```\n[b](y.md)") == ["y.md"]
+    assert targets("`[a](x.md)` text") == []
+    assert targets("<!-- one line -->\n[a](x.md)") == ["x.md"]
+    assert targets("<!-- [a](x.md) -->\n<!--\n[b](y.md)\n-->\n[c](z.md)") == ["z.md"]
+    // A longer fence isn't closed by a shorter one.
+    assert targets("````\n```\n[a](x.md)\n````\n[b](y.md)") == ["y.md"]
+    // Three backticks around a word on one line don't open a block, but tildes with a backtick after them do.
+    assert targets("```x```\n[a](x.md)") == ["x.md"]
+    assert targets("~~~ `\n[a](x.md)\n~~~\n[b](y.md)") == ["y.md"]
+    // An unclosed backtick is ordinary text.
+    assert targets("a ` b [c](z.md)") == ["z.md"]
+}
+
+test "counts lines from one" {
+    let doc = read_doc("# T\n\n```sh\nrun --x\n```\n[a](b)")
+    assert doc.snippets[0].line == 4
+    assert doc.links[0].line == 6
+}
+
+test "takes commands from shell blocks and inline code only" {
+    assert commands("```powershell\na --x\n\nb\n```") == ["a --x", "b"]
+    assert commands("```rust\na --x\n```") == []
+    assert commands("plain --x\n~~~\nb --y\n~~~") == ["b --y"]
+    assert commands("run `a --x` or ``b ` c``") == ["a --x", "b ` c"]
+}
+
+test "accepts links to tracked files and folders" {
+    for t in ["docs", "docs/", "./docs/My%20Guide.md", "docs/a(1).md", "/src/core", "src/core/main.rs#L10", "src/core/main.rs:12", "."] {
+        assert !broken("README.md", t)
+    }
+    assert !broken("docs/My Guide.md", "../src/core/main.rs")
+    assert without_line_number("a:12") == "a"
+    for whole in ["12", ":12", "a12", "a:"] { assert without_line_number(whole) == whole }
+}
+
+test "wiki pages link to each other without .md" {
+    let t = Tree.new(["wiki/Home.md", "wiki/Setup.md", "docs/a.md", "docs/b.md"])
+    let link: Vec<Link> = [Link { line: 1, target: "Setup#tools" }, Link { line: 2, target: "Gone" }]
+    let found = check_links("wiki/Home.md", link, t)
+    assert found.len() == 1
+    assert found[0].line == .Some(2)
+    assert !check_links("docs/a.md", [Link { line: 1, target: "b" }], t).is_empty()
+}
+
+test "decodes percent signs, and copes with broken ones" {
+    assert local_path("README.md", "a%20b%C3%a9.md") == .Some("a bé.md")
+    for odd in ["a%2", "a%", "a%zz", "a%ff"] { assert local_path("README.md", odd) == .Some(odd.clone()) }
+}
+
+test "leaves alone what it can't check" {
+    for t in ["https://x.y/z.md", "mailto:a@b.c", "#part", "", "../../issues", "C:\\x\\y.md", "{name}.md", "//cdn/x", "<path>"] {
+        assert !broken("README.md", t)
+    }
+}
+
+test "reports missing targets and wrong capitals" {
+    assert broken("README.md", "docs/gone.md")
+    assert broken("docs/My Guide.md", "src/core/main.rs")
+    let found = check_links("README.md", [Link { line: 7, target: "Docs/my guide.md".replace(" ", "%20") }], tree())
+    assert found.len() == 1
+    assert found[0].line == .Some(7)
+    assert found[0].message.contains("capitals")
+}
+
+test "reports a folder only when the README lists most of them" {
+    let t = Tree.new(["a/x", "b/x", "c/x", ".git-hooks/x", "top.txt"])
+    let found = check_folders("README.md", "`a` and [x](b/y)", t)
+    assert found.len() == 1
+    assert found[0].message.contains("not c.")
+    assert check_folders("README.md", "`a`, `b` and c", t).is_empty()
+    assert check_folders("README.md", "only `a`", t).is_empty()
+    let four = Tree.new(["a/x", "a/deep/x", "b/x", "c/x", "d/x"])
+    assert check_folders("README.md", "`a` `b`", four).len() == 2
+    // Ordinary words don't make it a list of folders.
+    assert check_folders("README.md", "a and b", t).is_empty()
+    assert check_folders("README.md", "`a` and lib/ and my-b/", t).is_empty()
+    let many = Tree.new(["a/x", "b/x", "c/x", "d/x", "e/x"])
+    assert check_folders("README.md", "`a` `b`", many).is_empty()
+}
+
+test "a name inside a longer word is not a mention" {
+    assert mentions("the exr folder", "exr")
+    assert mentions("exr", "exr")
+    assert !mentions("exrpeek and my-exr", "exr")
+    assert mentions("exrpeek, exr", "exr")
+}
+
+test "reads flags from help" {
+    let flags = flags_in("usage: x [--all] [-k TEXT], --dry-run=WHEN well-known a-b\n  -o, --out FILE")
+    for f in ["--all", "-k", "--dry-run", "-o", "--out"] { assert flags.contains(f) }
+    assert flags.len() == 5
+}
+
+priv fn unknown(text: str) -> Vec<str> {
+    let known: Vec<Known> = [
+        Known { words: ["tool"], flags: flags_in("--all -k") },
+        Known { words: ["tool", "sub"], flags: flags_in("--deep") },
+    ]
+    [f.message.clone() for f in check_flags("a.md", [Snippet { line: 1, text: text.clone() }], known)]
+}
+
+test "reports flags the help doesn't mention" {
+    assert unknown("tool --gone") == ["The help of tool doesn't mention --gone."]
+    assert unknown("$ .\\bin\\tool.exe --gone=3") == ["The help of tool doesn't mention --gone."]
+    assert unknown("cat x | tool -z && tool --all") == ["The help of tool doesn't mention -z."]
+    for joined in ["cat | tool -z", "cat && tool -z", "cat || tool -z", "cat ; tool -z", "PS> tool -z", "> tool -z"] {
+        assert unknown(joined) == ["The help of tool doesn't mention -z."]
+    }
+    assert unknown("tool") == []
+    assert unknown("tool sub --all") == ["The help of tool sub doesn't mention --all."]
+}
+
+test "accepts known flags and ignores what isn't one" {
+    for t in ["tool --all -k x", "tool --help", "tool -- --gone", "tool -5 - -- ", "tool -ab ---", "other --gone", "tool sub --deep", "tool # --gone", "toolbox --gone", ""] {
+        assert unknown(t) == []
+    }
+}
+
+test "random text never crashes the reader" (seed: u64, mut random: std.Tape) {
+    let pieces = ["`", "```", "~~~", "[", "](", ")", "(", "<", ">", "<!--", "-->", "\n", " ", "%2", "%c3", "é", "--x", "src=\"", "]: ", "#", ":1", ".."]
+    let text = ""
+    for _ in 0..200 { text.push(pieces[random.pick(pieces.len())]) }
+    let doc = read_doc(text)
+    let _ = check_links("docs/My Guide.md", doc.links, tree())
+    let _ = check_flags("a.md", doc.snippets, [Known { words: ["--x"], flags: Set.new() }])
+    // Whatever came before, a new document starts clean.
+    assert targets("[a](b)") == ["b"]
+}
+
+priv layer CannedGit(move listing: str): upkeep.Git {
+    fn run(repo: str, args: Vec<str>) -> str fails { upkeep.GitFailed } { listing.clone() }
+}
+
+priv layer CannedHelp: Help {
+    fn read(program: str, args: Vec<str>) -> str fails { std.sys.IoError } {
+        if program == "missing" { fail std.sys.io(.NotFound, program) }
+        if program == "silent" { "" } else { "$program ${std.text.join(args, " ")} --all" }
+    }
+}
+
+priv fn args_for(command: str) -> Args {
+    Args { skip: ["old/"], command: if command.is_empty() { [] } else { [command.clone()] }, repo: .Some("/r") }
+}
+
+test "checks a whole repo" {
+    provide { std.sys.MemFs, CannedGit("README.md\0gone.md\0old/x.md\0"), CannedHelp, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/r/old")?
+        std.sys.write_text("/r/README.md", "[ok](old/x.md)\n`tool --all`")?
+        std.sys.write_text("/r/old/x.md", "[bad](nowhere)")?
+        assert run(args_for("tool=tool.exe"))? == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"checked\":1,")
+        std.sys.write_text("/r/README.md", "[bad](nowhere)\n`tool --gone`")?
+        assert run(args_for("tool=tool.exe"))? == 1
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("broken_link")
+        assert out.contains("unknown_flag")
+    }
+}
+
+test "asks for help the way it was told, and checks folders in the README only" {
+    provide { std.sys.MemFs, CannedGit("README.md\0a/NOTES.md\0b/x\0c/x\0"), CannedHelp, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/r/a")?
+        std.sys.write_text("/r/a/NOTES.md", "`a` `b`")?
+        assert read_known("tool=x")?.flags.contains("--help")
+        assert !read_known("tool=x -h")?.flags.contains("--help")
+        assert read_known("tool=x -h")?.flags.contains("-h")
+        std.sys.write_text("/r/README.md", "`a` `b`")?
+        assert run(args_for(""))? == 1
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("\"path\":\"README.md\"")
+        assert !out.contains("NOTES")
+    }
+}
+
+test "reads its command line" {
+    let a = cli.parse<Args>(["--skip", "x", "--command", "a=b", "--skip", "y", "repo"])?
+    assert a.skip == ["x", "y"]
+    assert a.command == ["a=b"]
+    assert a.repo == .Some("repo")
+}
+
+test "refuses a command it can't use" {
+    provide { std.sys.MemFs, CannedGit(""), CannedHelp, std.sys.Stdio.Capture } {
+        for bad in ["tool", "=x", "tool=", "tool=silent", "tool=missing"] {
+            let refused = try { run(args_for(bad))?; false } catch {
+                Unusable { .. } => true,
+                _ => ?
+            }
+            assert refused
+        }
+    }
+}

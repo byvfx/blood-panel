@@ -1,0 +1,147 @@
+/// Checks links and folder names against the files git tracks.
+namespace docdrift
+
+/// Every tracked file and every folder above one.
+pub struct Tree {
+    paths: Set<str>,
+    /// Lower-case path to real path, to explain a link that is wrong only in its capitals.
+    by_lower: Map<str, str>,
+    top_folders: Vec<str>,
+}
+
+pub fn Tree.new(files: Vec<str>) -> Tree {
+    let tree = Tree { paths: Set.new(), by_lower: Map.new(), top_folders: [] }
+    for f in files {
+        let at: u64 = 0
+        loop {
+            let slash = f.find_from("/", at) ?? break
+            let folder = f[0..slash].clone()
+            if at == 0 && !tree.paths.contains(folder) { tree.top_folders.push(folder.clone()) }
+            tree.add(folder)
+            at = slash + 1
+        }
+        tree.add(f)
+    }
+    tree
+}
+
+priv fn Tree.add(mut t: Tree, path: str) {
+    if t.paths.insert(path.clone()) { t.by_lower.insert(std.text.lower(path), path.clone()) }
+}
+
+pub fn check_links(doc_path: str, links: Vec<Link>, tree: Tree) -> Vec<upkeep.Finding> {
+    let found: Vec<upkeep.Finding> = []
+    let wiki = in_wiki(doc_path, tree)
+    for l in links {
+        if local_path(doc_path, l.target) is .Some(path) && !path.is_empty() && !tree.paths.contains(path) {
+            if wiki && tree.paths.contains("$path.md") { continue }
+            let message = if tree.by_lower.lookup(std.text.lower(path)) is .Some(real) {
+                "The link ${l.target} differs from $real in its capitals, which matters on GitHub and Linux."
+            } else {
+                "The link ${l.target} leads to $path, which git doesn't track."
+            }
+            found.push(upkeep.Finding { code: "broken_link", path: doc_path.clone(), line: .Some(l.line), message: message })
+        }
+    }
+    found
+}
+
+/// Links between GitHub wiki pages leave out `.md`. A folder with a Home page is a wiki.
+priv fn in_wiki(doc_path: str, tree: Tree) -> bool {
+    let folder = doc_path[0..doc_path.len() - upkeep.file_name(doc_path).len()].clone()
+    !folder.is_empty() && tree.paths.contains("${folder}Home.md")
+}
+
+/// Where a link leads inside the repo. `.None` for web addresses, anchors, placeholders and paths outside the repo.
+pub fn local_path(doc_path: str, target: str) -> Option<str> {
+    for c in ["{", "}", "$", "*", "<", "\\"] { if target.contains(c) { return .None } }
+    let end = target.len()
+    for c in ["#", "?"] { end = std.num.min(end, target.find(c) ?? end) }
+    let path = without_line_number(decode_percent(target[0..end].clone()))
+    if path.is_empty() || path.starts_with("//") { return .None }
+    let first_slash = path.find("/") ?? path.len()
+    if path[0..first_slash].contains(":") { return .None }
+
+    let parts: Vec<str> = []
+    if !path.starts_with("/") {
+        parts = doc_path.split("/")
+        let _ = parts.pop() ?? ""
+    }
+    for piece in path.split("/") {
+        if piece == ".." {
+            if parts.is_empty() { return .None }
+            let _ = parts.pop() ?? ""
+        } else if !piece.is_empty() && piece != "." {
+            parts.push(piece.clone())
+        }
+    }
+    .Some(std.text.join(parts, "/"))
+}
+
+/// `src/a.rs:12` points at a line of `src/a.rs`.
+priv fn without_line_number(path: str) -> str {
+    let end = path.len()
+    while end > 0 && std.text.is_ascii_digit(path.byte(end - 1)) { end -= 1 }
+    if end > 1 && end < path.len() && path.byte(end - 1) == ':' { path[0..end - 1].clone() } else { path.clone() }
+}
+
+/// Turns `%20` into a space. Text that doesn't decode to UTF-8 stays as it is.
+priv fn decode_percent(s: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '%' && i + 2 < s.len() && std.text.is_ascii_hexdigit(s.byte(i + 1)) && std.text.is_ascii_hexdigit(s.byte(i + 2)) {
+            out.push_byte(hex(s.byte(i + 1)) * 16 + hex(s.byte(i + 2)))
+            i += 3
+        } else {
+            out.push_byte(s.byte(i))
+            i += 1
+        }
+    }
+    out.to_str() ?? s.clone()
+}
+
+priv fn hex(b: u8) -> u8 {
+    if b <= '9' { b - '0' } else if b <= 'F' { b - 'A' + 10 } else { b - 'a' + 10 }
+}
+
+/// Top folders the README leaves out. A README that names fewer than half of them as paths isn't trying to list them.
+pub fn check_folders(readme_path: str, readme: str, tree: Tree) -> Vec<upkeep.Finding> {
+    let visible = [f.clone() for f in tree.top_folders if !f.starts_with(".")]
+    let missing = [f.clone() for f in visible if !mentions(readme, f)]
+    let named = [f.clone() for f in visible if mentions_path(readme, f)].len()
+    if named < 2 || named * 2 < visible.len() { return [] }
+    [
+        upkeep.Finding {
+            code: "unmentioned_folder", path: readme_path.clone(),
+            message: "The README lists $named of the ${visible.len()} top folders, but not $f.",
+        } for f in missing
+    ]
+}
+
+/// Whether the text writes `folder` as a path or as code, not just as a word.
+priv fn mentions_path(text: str, folder: str) -> bool {
+    for form in ["`$folder`", "$folder/", "$folder\\"] {
+        let from: u64 = 0
+        loop {
+            let at = text.find_from(form, from) ?? break
+            if at == 0 || !is_name_byte(text.byte(at - 1)) { return true }
+            from = at + form.len()
+        }
+    }
+    false
+}
+
+/// Whether `word` appears on its own, not inside a longer name.
+pub fn mentions(text: str, word: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = text.find_from(word, from) ?? return false
+        let end = at + word.len()
+        let starts = at == 0 || !is_name_byte(text.byte(at - 1))
+        if starts && (end == text.len() || !is_name_byte(text.byte(end))) { return true }
+        from = end
+    }
+}
+
+priv fn is_name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '-' }

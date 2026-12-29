@@ -1,0 +1,162 @@
+/// Picks links and commands out of Markdown. It knows only the parts of the format that matter for that.
+namespace docdrift
+
+pub struct Link { pub line: u64, pub target: str }
+
+/// A line from a shell block, or an inline code span.
+pub struct Snippet { pub line: u64, pub text: str }
+
+pub struct Doc { pub links: Vec<Link>, pub snippets: Vec<Snippet> }
+
+const SHELLS: Vec<str> = ["", "sh", "bash", "zsh", "shell", "console", "powershell", "pwsh", "ps1", "cmd", "bat"]
+
+pub fn read_doc(text: str) -> Doc {
+    let doc = Doc { links: [], snippets: [] }
+    let number: u64 = 0
+    // The marker that opened the current code block, such as "```", and whether it holds commands.
+    let fence: Option<str> = .None
+    let shell = false
+    let in_comment = false
+    for raw in text.lines() {
+        number += 1
+        let line = raw.trim()
+        if fence is .Some(open) {
+            if is_closing(line, open) {
+                fence = .None
+            } else if shell && !line.is_empty() {
+                doc.snippets.push(Snippet { line: number, text: line })
+            }
+            continue
+        }
+        if in_comment {
+            if line.contains("-->") { in_comment = false }
+            continue
+        }
+        if marker_of(line) is .Some(m) {
+            let words = std.text.split_whitespace(line[m.len()..line.len()].clone())
+            shell = SHELLS.contains(if words.is_empty() { "" } else { std.text.lower(words[0]) })
+            fence = .Some(m)
+            continue
+        }
+        if line.starts_with("<!--") {
+            if !line.contains("-->") { in_comment = true }
+            continue
+        }
+        let prose = take_code_spans(line, number, mut doc)
+        find_links(prose, number, mut doc)
+    }
+    doc
+}
+
+/// The run of three or more backticks or tildes a line starts with.
+priv fn marker_of(line: str) -> Option<str> {
+    if line.is_empty() { return .None }
+    let c = line.byte(0)
+    if c != '`' && c != '~' { return .None }
+    let n = run_length(line, 0)
+    if n < 3 { return .None }
+    // "```x```" on one line is inline code.
+    if c == '`' && line[n..line.len()].contains("`") { return .None }
+    .Some(line[0..n].clone())
+}
+
+priv fn is_closing(line: str, open: str) -> bool {
+    line.starts_with(open) && run_length(line, 0) == line.len()
+}
+
+/// How often the byte at `from` repeats.
+priv fn run_length(s: str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() && s.byte(i) == s.byte(from) { i += 1 }
+    i - from
+}
+
+/// Moves inline code into `doc.snippets` and returns the rest of the line.
+priv fn take_code_spans(line: str, number: u64, mut doc: Doc) -> str {
+    let prose = ""
+    let at: u64 = 0
+    loop {
+        let open = line.find_from("`", at) ?? line.len()
+        prose.push(line[at..open])
+        if open == line.len() { return prose }
+        let ticks = run_length(line, open)
+        let start = open + ticks
+        let end = start
+        let closed = false
+        while end < line.len() {
+            if line.byte(end) != '`' {
+                end += 1
+            } else {
+                let n = run_length(line, end)
+                if n == ticks {
+                    closed = true
+                    break
+                }
+                end += n
+            }
+        }
+        if !closed {
+            // A lone backtick is ordinary text.
+            prose.push(line[open..start])
+            at = start
+            continue
+        }
+        doc.snippets.push(Snippet { line: number, text: line[start..end].trim() })
+        // Keeps `[`code`](target)` recognisable as a link.
+        prose.push("x")
+        at = end + ticks
+    }
+}
+
+priv fn find_links(line: str, number: u64, mut doc: Doc) {
+    let at: u64 = 0
+    loop {
+        let open = line.find_from("](", at) ?? break
+        let start = open + 2
+        at = start
+        let end = closing_paren(line, start) ?? continue
+        if target_of(line[start..end].trim()) is .Some(t) { doc.links.push(Link { line: number, target: t }) }
+    }
+    // [name]: target
+    if line.starts_with("[") && !line.starts_with("[^") {
+        let colon = line.find("]: ") ?? line.len()
+        if colon < line.len() {
+            if target_of(line[colon + 3..line.len()].trim()) is .Some(t) { doc.links.push(Link { line: number, target: t }) }
+        }
+    }
+    for attribute in ["src=\"", "href=\""] {
+        let from: u64 = 0
+        loop {
+            let open = line.find_from(attribute, from) ?? break
+            let start = open + attribute.len()
+            let end = line.find_from("\"", start) ?? break
+            doc.links.push(Link { line: number, target: line[start..end].trim() })
+            from = end
+        }
+    }
+}
+
+priv fn closing_paren(line: str, start: u64) -> Option<u64> {
+    let depth: u64 = 0
+    for i in start..line.len() {
+        let c = line.byte(i)
+        if c == '(' { depth += 1 }
+        if c == ')' {
+            if depth == 0 { return .Some(i) }
+            depth -= 1
+        }
+    }
+    .None
+}
+
+/// `a.md "Title"` is a link to `a.md`, and `<a b.md>` one to `a b.md`. Other text with spaces isn't a link.
+priv fn target_of(text: str) -> Option<str> {
+    if text.starts_with("<") {
+        let end = text.find(">") ?? return .None
+        return .Some(text[1..end].clone())
+    }
+    let words = std.text.split_whitespace(text)
+    if words.is_empty() { return .None }
+    if words.len() > 1 && !words[1].starts_with("\"") && !words[1].starts_with("'") && !words[1].starts_with("(") { return .None }
+    .Some(words[0].clone())
+}

@@ -1,0 +1,7 @@
+/// `docdrift`: finds docs that no longer match the repo.
+Package {
+    name: "docdrift"
+    entry: "docdrift.main"
+    deps: [Dep { name: "upkeep", caps: [.Process] }]
+    caps: [.Env, .Fs, .Process, .Stdio]
+}

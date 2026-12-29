@@ -1,0 +1,85 @@
+/// The only code in `mutant` that writes or deletes files. Everything it touches is inside one new folder that it made
+/// itself, outside the repo.
+namespace mutant
+
+pub struct Refused { pub message: str }
+
+const MARKER: str = "mutant-sandbox.txt"
+
+pub struct Sandbox { priv root: str, priv token: str }
+
+/// Makes a new folder in `base`, which must be an existing folder outside the repo.
+pub fn Sandbox.create(base: str, original: str, token: str) -> Sandbox needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    if base.trim().is_empty() { fail Refused { message: "no folder to make copies in" } }
+    if token.is_empty() || !is_simple_name(token) { fail Refused { message: "bad sandbox name" } }
+    let real_base = std.sys.Fs.resolve(base)?
+    let real_original = std.sys.Fs.resolve(original)?
+    if !is_full(real_base) || !is_full(real_original) {
+        fail Refused { message: "could not work out the full paths" }
+    }
+    if is_inside(real_base, real_original) {
+        fail Refused { message: "the copies would be inside the repo: $real_base" }
+    }
+    let root = std.path.join(real_base, "mutant-$token")
+    if is_inside(real_original, root) { fail Refused { message: "the repo is inside the folder for copies" } }
+    // Fails if the folder exists, so nobody else's files can be in it.
+    std.sys.Fs.create_dir(root)?
+    std.sys.write_text(std.path.join(root, MARKER), token)?
+    Sandbox { root: root, token: token.clone() }
+}
+
+/// The folder of one copy.
+pub fn Sandbox.copy_dir(s: Sandbox, copy: u64) -> str { std.path.join(s.root, "copy$copy") }
+
+/// Writes a file of a copy. `rel` is a path inside the repo, with `/` between folders.
+pub fn Sandbox.write(s: Sandbox, copy: u64, rel: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    s.check_marker()?
+    if !is_safe_relative(rel) { fail Refused { message: "not a path inside a copy: $rel" } }
+    let path = std.path.join(s.copy_dir(copy), rel)
+    let folder = std.path.parent(path) ?? s.root.clone()
+    std.sys.Fs.make_dir_all(folder)?
+    // Follows links, in case one leads out of the sandbox.
+    if !is_inside(std.sys.Fs.resolve(folder)?, s.root) { fail Refused { message: "$rel leads out of the copy" } }
+    std.sys.Fs.write(path, bytes)?
+}
+
+/// Deletes the sandbox with everything in it.
+pub fn Sandbox.remove(s: Sandbox) needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    s.check_marker()?
+    std.sys.Fs.remove_tree(s.root)?
+}
+
+priv fn Sandbox.check_marker(s: Sandbox) needs { std.sys.Fs } fails { Refused } {
+    let found = std.sys.Fs.read_text(std.path.join(s.root, MARKER)) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail Refused { message: "the sandbox marker is missing from ${s.root}" }
+    }
+    if found != s.token { fail Refused { message: "${s.root} belongs to another run" } }
+}
+
+/// `std.path.is_abs` alone knows only Unix paths, even on Windows.
+priv fn is_full(path: str) -> bool { std.path.is_abs(path) || std.path.is_abs_in(std.path.host_flavor(), path) }
+
+/// Whether `path` is `folder` or in it. Ignores capitals and slash direction, which is the careful choice on Windows.
+pub fn is_inside(path: str, folder: str) -> bool {
+    let p = comparable(path)
+    let f = comparable(folder)
+    p == f || p.starts_with("$f/")
+}
+
+priv fn comparable(path: str) -> str {
+    let p = std.text.lower(path.replace("\\", "/"))
+    if p.starts_with("//?/") { p = p[4..p.len()].clone() }
+    while p.ends_with("/") { p = p[0..p.len() - 1].clone() }
+    p
+}
+
+pub fn is_safe_relative(rel: str) -> bool {
+    if rel.is_empty() || rel.contains("\\") || rel.contains(":") { return false }
+    for part in rel.split("/") { if part.is_empty() || part == "." || part == ".." { return false } }
+    true
+}
+
+priv fn is_simple_name(s: str) -> bool {
+    for i in 0..s.len() { if !std.text.is_ascii_alnum(s.byte(i)) && s.byte(i) != '-' { return false } }
+    true
+}

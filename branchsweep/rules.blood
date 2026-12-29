@@ -1,0 +1,145 @@
+/// Decides which branches, worktrees and stashes look finished with.
+namespace branchsweep
+
+pub struct Branch {
+    pub name: str,
+    pub commit: str,
+    /// Its upstream branch was deleted, as GitHub does after a merge.
+    pub gone: bool,
+    /// Seconds since 1970 of its last commit.
+    pub time: i64,
+    /// Every commit is also in the base branch.
+    pub merged: bool,
+}
+
+pub struct Worktree {
+    pub path: str,
+    /// `.None` when no branch is checked out.
+    pub branch: Option<str>,
+    pub locked: bool,
+    /// Git says its folder no longer exists.
+    pub prunable: bool,
+}
+
+pub struct Stash { pub name: str, pub time: i64, pub subject: str }
+
+pub struct State {
+    pub repo: str,
+    /// The branch that finished work ends up in, such as `origin/main`.
+    pub base: str,
+    pub base_commit: str,
+    pub branches: Vec<Branch>,
+    /// The main folder comes first, as git lists it.
+    pub worktrees: Vec<Worktree>,
+    pub stashes: Vec<Stash>,
+}
+
+const DAY: i64 = 86_400
+
+/// `days` is how long a branch or stash may go untouched.
+pub fn find_leftovers(s: State, now: i64, days: i64) -> Vec<upkeep.Finding> {
+    let found: Vec<upkeep.Finding> = []
+    let pruned = false
+    for i in 1..std.num.max(s.worktrees.len(), 1) {
+        let w = s.worktrees[i].clone()
+        if w.locked { continue }
+        if w.prunable {
+            // One command clears all of them.
+            found.push(upkeep.Finding {
+                code: "missing_worktree", path: w.path.clone(), message: "The folder of this worktree is gone.",
+                command: if pruned { .None } else { git_command(s.repo, ["worktree", "prune"]) },
+            })
+            pruned = true
+        } else if w.branch is .Some(name) && merged_branch(s, name) {
+            found.push(upkeep.Finding {
+                code: "merged_worktree", path: w.path.clone(),
+                message: "Its branch $name is fully in ${s.base}. Git refuses to remove the folder if it has uncommitted files.",
+                command: git_command(s.repo, ["worktree", "remove", w.path.clone()]),
+            })
+        }
+    }
+    for b in s.branches {
+        if is_base(b.name, s.base) || is_main_checkout(s, b.name) { continue }
+        let age = std.num.max(now - b.time, 0) / DAY
+        if merged_branch(s, b.name) {
+            found.push(upkeep.Finding {
+                code: "merged_branch", path: b.name.clone(),
+                message: if in_worktree(s, b.name) {
+                    "Every commit is in ${s.base}. Remove its worktree first."
+                } else {
+                    "Every commit is in ${s.base}."
+                },
+                command: git_command(s.repo, ["branch", "-d", b.name.clone()]),
+            })
+        } else if b.gone {
+            found.push(upkeep.Finding {
+                code: "gone_branch", path: b.name.clone(),
+                message: "Its remote branch was deleted, often after a squash merge, but some commits aren't in ${s.base}. Look at them before deleting it.",
+                command: review(s.repo, s.base, b.name),
+            })
+        } else if age > days && !in_worktree(s, b.name) {
+            found.push(upkeep.Finding {
+                code: "old_branch", path: b.name.clone(),
+                message: "Its last commit is $age days old and isn't in ${s.base}.",
+                command: review(s.repo, s.base, b.name),
+            })
+        }
+    }
+    for t in s.stashes {
+        let age = std.num.max(now - t.time, 0) / DAY
+        if age > days {
+            found.push(upkeep.Finding {
+                code: "old_stash", path: t.name.clone(), message: "$age days old: ${t.subject}",
+                command: git_command(s.repo, ["stash", "show", "-p", t.name.clone()]),
+            })
+        }
+    }
+    found
+}
+
+/// A command that lists the commits only this branch has.
+priv fn review(repo: str, base: str, branch: str) -> Option<str> {
+    git_command(repo, ["log", "--oneline", "$base..$branch"])
+}
+
+/// A branch at the same commit as the base has probably just been made, so it doesn't count.
+priv fn merged_branch(s: State, name: str) -> bool {
+    for b in s.branches {
+        if b.name == name { return b.merged && b.commit != s.base_commit && !is_base(name, s.base) }
+    }
+    false
+}
+
+/// Whether a local branch is the base itself or its local copy.
+priv fn is_base(name: str, base: str) -> bool { name == base || base == "origin/$name" }
+
+priv fn is_main_checkout(s: State, name: str) -> bool {
+    !s.worktrees.is_empty() && s.worktrees[0].branch == .Some(name.clone())
+}
+
+priv fn in_worktree(s: State, name: str) -> bool {
+    for w in s.worktrees { if w.branch == .Some(name.clone()) { return true } }
+    false
+}
+
+/// A git command to paste into PowerShell or sh. `.None` when a name holds a quote, which the two shells escape differently.
+pub fn git_command(repo: str, args: Vec<str>) -> Option<str> {
+    let out = "git -C"
+    let words: Vec<str> = [repo.clone()]
+    words.append_cloned(args)
+    for w in words {
+        // PowerShell also ends a string at a curly quote.
+        for q in ["'", "\u{2018}", "\u{2019}", "\u{201a}", "\u{201b}"] { if w.contains(q) { return .None } }
+        out.push(if is_plain(w) { " $w" } else { " '$w'" })
+    }
+    .Some(out)
+}
+
+/// Whether neither shell gives any of its characters a meaning.
+priv fn is_plain(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if !std.text.is_ascii_alnum(b) && b != '/' && b != '.' && b != '_' && b != '-' && b != ':' { return false }
+    }
+    !s.is_empty()
+}

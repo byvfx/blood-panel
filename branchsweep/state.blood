@@ -1,0 +1,74 @@
+/// Asks git about branches, worktrees and stashes.
+namespace branchsweep
+
+pub fn read_state(repo: str, base: Option<str>) -> State needs { upkeep.Git } fails { upkeep.GitFailed } {
+    let base_name = base.clone() ?? guess_base(repo)?
+    let base_commit = upkeep.Git.run(repo, ["rev-parse", "--verify", "--end-of-options", "$base_name^{commit}"])?.trim()
+    let merged = upkeep.Git.run(repo, ["for-each-ref", "--merged=$base_commit", "--format=%(refname)", "refs/heads"])?.lines()
+    let branches = upkeep.Git.run(repo, [
+        "for-each-ref", "--format=%(refname)%00%(objectname)%00%(upstream:track)%00%(committerdate:unix)", "refs/heads",
+    ])?
+    let worktrees = upkeep.Git.run(repo, ["worktree", "list", "--porcelain", "-z"])?
+    let stashes = upkeep.Git.run(repo, ["stash", "list", "--format=%gd%x00%ct%x00%gs"])?
+    State {
+        repo: repo.clone(), base: base_name, base_commit: base_commit,
+        branches: parse_branches(branches, merged), worktrees: parse_worktrees(worktrees), stashes: parse_stashes(stashes),
+    }
+}
+
+/// The remote's default branch, or a local main or master.
+priv fn guess_base(repo: str) -> str needs { upkeep.Git } fails { upkeep.GitFailed } {
+    for name in ["origin/HEAD", "main", "master"] {
+        let full = upkeep.Git.run(repo, ["rev-parse", "--verify", "--quiet", "--abbrev-ref", name.clone()]) catch {
+            upkeep.GitFailed { .. } => continue
+        }
+        if !full.trim().is_empty() { return full.trim() }
+    }
+    fail upkeep.GitFailed { message: "can't tell which branch finished work goes into; name it with --base" }
+}
+
+pub fn parse_branches(text: str, merged: Vec<str>) -> Vec<Branch> {
+    let out: Vec<Branch> = []
+    for line in text.lines() {
+        let f = line.split("\0")
+        if f.len() != 4 { continue }
+        out.push(Branch {
+            name: short_name(f[0]), commit: f[1].clone(), gone: f[2] == "[gone]",
+            time: std.num.parse_i64(f[3]) ?? 0, merged: merged.contains(f[0]),
+        })
+    }
+    out
+}
+
+/// Records end with an empty field. Each field is a word, usually with a value after a space.
+pub fn parse_worktrees(text: str) -> Vec<Worktree> {
+    let out: Vec<Worktree> = []
+    for field in upkeep.nul_split(text) {
+        let space = field.find(" ") ?? field.len()
+        let key = field[0..space].clone()
+        let value = if space < field.len() { field[space + 1..field.len()].clone() } else { "" }
+        if key == "worktree" {
+            out.push(Worktree { path: value, branch: .None, locked: false, prunable: false })
+            continue
+        }
+        if out.is_empty() { continue }
+        let last = out.len() - 1
+        if key == "branch" { out[last].branch = .Some(short_name(value)) }
+        if key == "locked" { out[last].locked = true }
+        if key == "prunable" { out[last].prunable = true }
+    }
+    out
+}
+
+pub fn parse_stashes(text: str) -> Vec<Stash> {
+    let out: Vec<Stash> = []
+    for line in text.lines() {
+        let f = line.split("\0")
+        if f.len() == 3 { out.push(Stash { name: f[0].clone(), time: std.num.parse_i64(f[1]) ?? 0, subject: f[2].clone() }) }
+    }
+    out
+}
+
+priv fn short_name(refname: str) -> str {
+    if refname.starts_with("refs/heads/") { refname[11..refname.len()].clone() } else { refname.clone() }
+}

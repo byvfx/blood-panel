@@ -1,0 +1,89 @@
+namespace strays
+
+priv fn codes(paths: Vec<str>) -> Vec<str> {
+    let files: Vec<File> = [File { path: p.clone(), size: 10 } for p in paths]
+    [f.code.clone() for f in find_strays(files, [], [], 1000)]
+}
+
+test "names each kind of stray" {
+    assert codes([".env"]) == ["secret_name"]
+    assert codes(["deploy/.env.production"]) == ["secret_name"]
+    assert codes(["keys/Server.PEM"]) == ["secret_name"]
+    assert codes(["node_modules/a/index.js"]) == ["build_output"]
+    assert codes(["src/__pycache__/a.py"]) == ["build_output"]
+    assert codes(["plugin/tool.dll"]) == ["build_output"]
+    assert codes(["notes.txt.bak-old"]) == ["backup_file"]
+    assert codes(["hip/backup/shot_bak12.hipnc"]) == ["backup_file"]
+    assert codes(["docs/Thumbs.db"]) == ["system_file"]
+    assert codes(["out/beauty.1001.exr"]) == ["render_data"]
+    assert codes(["geo/sim.0001.bgeo.sc"]) == ["render_data"]
+}
+
+test "leaves ordinary files alone" {
+    let ordinary: Vec<str> = [
+        "README.md", "src/main.rs", ".env.example", "id_ed25519.pub", "src/keyboard.key.ts", "node_modules.md",
+        "docs/target/plan.md", "shot_bak.hip", "bak12.hip", "scene.hip", "src/environment.ts", "assets/logo.png",
+        "tools/backup.py", "Cargo.lock", "assets/scaffolding.obj",
+    ]
+    assert codes(ordinary) == []
+}
+
+test "target counts only next to a Cargo.toml" {
+    assert codes(["app/Cargo.toml", "app/target/debug/build.log"]) == ["build_output"]
+    assert codes(["Cargo.toml", "target/x.txt"]) == ["build_output"]
+    assert codes(["Cargo.toml", "app/target/x.txt"]) == []
+}
+
+test "reports a file at most once by name, and size separately" {
+    let files: Vec<File> = [File { path: ".env.bak", size: 5_500_001 }]
+    let found = find_strays(files, [".env.bak"], [], 5_500_000)
+    assert [f.code.clone() for f in found] == ["secret_name", "large_file"]
+    assert found[1].message == "This file is 5.5 MB."
+    assert find_strays([File { path: "a", size: 1000 }], [], [], 1000).is_empty()
+}
+
+test "reports ignored files, and allow hides a file completely" {
+    let files: Vec<File> = [File { path: "a/log.txt", size: 9000 }, File { path: "b.txt", size: 1 }]
+    let found = find_strays(files, ["a/log.txt"], [], 1000)
+    assert [f.code.clone() for f in found] == ["ignored_but_tracked", "large_file"]
+    assert find_strays(files, ["a/log.txt"], ["a/"], 1000).is_empty()
+}
+
+test "reads sizes and names with spaces" {
+    let files = parse_files("12 a b.txt\0- vendor/lib\0")
+    assert files.len() == 2
+    assert files[0].path == "a b.txt"
+    assert files[0].size == 12
+    assert files[1].path == "vendor/lib"
+    assert files[1].size == 0
+}
+
+test "reads its command line" {
+    let a = cli.parse<Args>(["--allow", "*.exr", "--max-mb", "20", "repo"])?
+    assert a.allow == ["*.exr"]
+    assert a.max_mb == .Some(20)
+    assert a.repo == .Some("repo")
+}
+
+/// Answers the two questions `run` asks git.
+priv layer CannedGit(move listing: str, move ignored: str): upkeep.Git {
+    fn run(repo: str, args: Vec<str>) -> str fails { upkeep.GitFailed } {
+        if repo != "/repo" { fail upkeep.GitFailed { message: "wrong repo $repo" } }
+        if args.contains("-ci") { ignored.clone() } else { listing.clone() }
+    }
+}
+
+test "the exit code follows the findings" {
+    provide { CannedGit("10 a.txt\0", ""), std.sys.Stdio.Capture } {
+        let args = Args { allow: [], max_mb: .None, repo: .Some("/repo") }
+        assert run(args)? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"schema\":\"strays/1\",\"repo\":\"/repo\",\"clean\":true,\"checked\":1,\"findings\":[]}\n"
+    }
+    provide { CannedGit("2000001 a.txt\0", "a.txt\0"), std.sys.Stdio.Capture } {
+        let args = Args { allow: [], max_mb: .Some(2), repo: .Some("/repo") }
+        assert run(args)? == 1
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("ignored_but_tracked")
+        assert out.contains("large_file")
+    }
+}

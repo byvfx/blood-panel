@@ -1,0 +1,38 @@
+namespace upkeep
+
+pub struct Finding {
+    /// A fixed name for the kind of finding.
+    pub code: str,
+    pub path: str,
+    /// Counted from 1. `.None` when the finding is about the whole file.
+    pub line: Option<u64> = .None,
+    pub message: str,
+    /// What a person could run next. The tools never run it.
+    pub command: Option<str> = .None,
+}
+
+/// One JSON object on one line. `counts` says how much was checked.
+pub fn report_json(tool: str, repo: str, counts: Vec<(str, u64)>, findings: Vec<Finding>) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", "$tool/1")
+    w.field_str("repo", repo)
+    w.field_bool("clean", findings.is_empty())
+    for c in counts { w.field_u64(c.0, c.1) }
+    w.key("findings")
+    w.begin_array()
+    for f in findings {
+        w.begin_object()
+        w.field_str("code", f.code)
+        w.field_str("path", f.path)
+        if f.line is .Some(n) { w.field_u64("line", n) }
+        w.field_str("message", f.message)
+        if f.command is .Some(c) { w.field_str("command", c) }
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    let out = w.finish()
+    out.push("\n")
+    out
+}

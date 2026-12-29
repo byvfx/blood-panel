@@ -49,20 +49,23 @@ Four checkers for any repo. They only report: none of them deletes or edits anyt
 `exrpeek`, they print JSON and exit with 0 for clean, 1 for findings and 2 for wrong usage, so an agent or a pre-commit
 hook can run them.
 
-### 9. `strays`: files that shouldn't be in git (S)
+### 9. `strays`: files that shouldn't be in git (S, first version done)
 Reads `git ls-files` and reports build outputs, backups, stray EXRs, very large files and names that look like secrets.
 - **Done when:** it finds planted examples of each kind and stays quiet on a clean repo.
 
-### 10. `docdrift`: docs that no longer match the repo (S to M)
+### 10. `docdrift`: docs that no longer match the repo (S to M, first version done)
 Reports links to missing files, folders the README doesn't mention, and commands that use flags that don't exist.
-- **Risk:** false alarms, which would make people ignore it.
+- **Risk:** false alarms, which would make people ignore it. The first run on Floki and Clipper gave 620, almost all from
+  wiki pages that link to each other without `.md`. It allows for those now.
+- **Next:** `#section` links.
 
-### 11. `mutant`: breakages the tests don't notice (M)
+### 11. `mutant`: breakages the tests don't notice (M, first version done)
 Breaks code on purpose in a safe copy, runs the tests and reports which breakages they miss.
 - **Tests Blood on:** launching other programs and running work in parallel.
 - **Must:** refuse to run outside a copy, and prove afterwards that the original didn't change.
+- **Next:** run only the tests that reach the changed code, which would make it much faster.
 
-### 12. `branchsweep`: leftover branches, worktrees and stashes (S)
+### 12. `branchsweep`: leftover branches, worktrees and stashes (S, first version done)
 Reads git's output and prints the cleanup commands for a person to run.
 
 ## Riskier
@@ -81,6 +84,13 @@ From `framegaps` and `exrpeek`, 2026-12-28, on Windows with Blood 0.0.26:
 - The full native test run takes about 7 seconds, and `exrpeek.exe` is under 1 MB.
 - Tests that use in-memory files need native builds, so on Windows they need LLVM installed.
 - We hit no compiler bugs.
+
+From the repo checkers, 2026-12-29:
+
+- Swapping git, the file system and other programs for fakes in tests is easy, because each is a service.
+- `std.path.is_abs` knows only Unix paths, even on Windows. Use `std.path.is_abs_in` with `std.path.host_flavor()`.
+- A command that times out on Windows raises an `IoError` of kind `.TimedOut` instead of setting `timed_out`.
+- In-memory files use Unix paths, so they missed both of these. Tests on real folders found them.
 
 ## How to judge it
 

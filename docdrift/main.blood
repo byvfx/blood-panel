@@ -1,0 +1,95 @@
+namespace docdrift
+
+/// Finds docs that no longer match the repo.
+@derive(cli.Command)
+@cli.Command(name: "docdrift", version: "0.1.0", after_help: "Checks the Markdown files git tracks:\n  broken_link          a link to a file or folder that git doesn't track\n  unmentioned_folder   a top folder missing from a README that names most of them\n  unknown_flag         a command with a flag that its own help doesn't mention\n\nFlags are checked only for commands you name with --command, because docdrift has to run them.\n--command NAME=PROGRAM runs PROGRAM --help. With arguments, PROGRAM is run exactly as given.\n\nIt never changes the repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  docdrift\n  docdrift --skip \"docs/archive/*\" --command exrpeek=./exrpeek.exe\n  docdrift --command \"blood test=blood test -h\" C:\\blood-tests\n")
+pub struct Args {
+    @cli.Command(help: "Leave out docs matching this pattern (repeatable); * is any text, and a pattern without / is a file name", value_name: "PATTERN")
+    skip: Vec<str>,
+    @cli.Command(help: "Check this command's flags against its help (repeatable)", value_name: "NAME=PROGRAM")
+    command: Vec<str>,
+    @cli.Command(positional: true, help: "Repo to check (default: the current folder)", value_name: "REPO")
+    repo: Option<str>,
+}
+
+/// The reason nothing could be checked.
+pub struct Unusable { pub message: str }
+
+/// Gets a command's help text by running it.
+pub service Help default Help.Live {
+    fn read(program: str, args: Vec<str>) -> str fails { std.sys.IoError };
+}
+
+pub layer Help.Live: Help needs { std.sys.Process } {
+    fn read(program: str, args: Vec<str>) -> str fails { std.sys.IoError } {
+        let cmd = std.sys.command(program)
+        for a in args { std.sys.arg(mut cmd, a) }
+        std.sys.timeout(mut cmd, 20_000_000_000)
+        let out = std.sys.Process.run_status(cmd)?
+        "${out.stdout}\n${out.stderr}"
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, upkeep.Git, Help } {
+    try {
+        run(cli.parse<Args>(std.os.args())?)?
+    } catch {
+        upkeep.GitFailed { message } => {
+            std.sys.Stdio.eprintln("docdrift: $message")
+            2
+        },
+        Unusable { message } => {
+            std.sys.Stdio.eprintln("docdrift: $message")
+            2
+        },
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("docdrift: $kind $path")
+            2
+        },
+        u => cli.report(u),
+    }
+}
+
+pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio, upkeep.Git, Help } fails { upkeep.GitFailed, Unusable, std.sys.IoError } {
+    let repo = args.repo.clone() ?? "."
+    let known = [read_known(c)? for c in args.command]
+    let files = upkeep.tracked_files(repo)?
+    let tree = Tree.new(files)
+    let found: Vec<upkeep.Finding> = []
+    let checked: u64 = 0
+    for path in files {
+        if !std.text.lower(path).ends_with(".md") || upkeep.matches_any(args.skip, path) { continue }
+        let text = std.sys.Fs.read_text(std.path.join(repo, path)) catch {
+            // Deleted in the working folder but not in git yet.
+            std.sys.IoError { kind: .NotFound, .. } => continue,
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+            std.Malformed { .. } => {
+                found.push(upkeep.Finding { code: "not_utf8", path: path.clone(), message: "This doc isn't valid UTF-8, so it wasn't checked." })
+                continue
+            },
+        }
+        checked += 1
+        let doc = read_doc(text)
+        found.append_move(check_links(path, doc.links, tree))
+        found.append_move(check_flags(path, doc.snippets, known))
+        if std.text.lower(path) == "readme.md" { found.append_move(check_folders(path, text, tree)) }
+    }
+    std.sys.Stdio.write_out(upkeep.report_json("docdrift", repo, [("checked", checked)], found))?
+    if found.is_empty() { 0 } else { 1 }
+}
+
+priv fn read_known(spec: str) -> Known needs { Help } fails { Unusable } {
+    let pair = std.text.split_once(spec, "=") catch {
+        NotFound { .. } => fail Unusable { message: "--command needs NAME=PROGRAM, not $spec" }
+    }
+    let words = std.text.split_whitespace(pair.before)
+    let program = std.text.split_whitespace(pair.after)
+    if words.is_empty() || program.is_empty() { fail Unusable { message: "--command needs NAME=PROGRAM, not $spec" } }
+    let args: Vec<str> = if program.len() == 1 { ["--help"] } else { program.slice(1, program.len()) }
+    let help = Help.read(program[0], args) catch {
+        std.sys.IoError { kind, .. } => fail Unusable { message: "could not run ${program[0]} for its help: $kind" }
+    }
+    let flags = flags_in(help)
+    if flags.len() == 0 { fail Unusable { message: "the help of ${pair.before} mentions no flags" } }
+    Known { words: words, flags: flags }
+}

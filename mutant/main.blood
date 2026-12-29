@@ -1,0 +1,101 @@
+namespace mutant
+
+/// Breaks code on purpose, in copies, and reports what the tests don't notice.
+@derive(cli.Command)
+@cli.Command(name: "mutant", version: "0.1.0", after_help: "Makes small changes such as == to !=, one at a time, and runs the tests after each. A change\nthat no test notices is reported as survived: a test is missing there, or the change makes no\ndifference.\n\nIt works in temporary copies outside the repo and deletes them afterwards. It compares\nchecksums to prove that the repo didn't change. The copies hold tracked and new files, but\nnothing that .gitignore leaves out, and no .git folder.\n\nCommands are split at spaces and run without a shell. For a script, use cmd /c.\n\nExit codes: 0 every change was noticed, 1 some survived, 2 could not check.\n\nExamples:\n  mutant --test \"cargo test\" --build \"cargo check\" --only \"src/parse.rs\"\n  mutant --test \"blood test --engine native\" --build \"blood check\" --limit 60 C:\\blood-tests\n")
+pub struct Args {
+    @cli.Command(help: "Command that runs the tests", value_name: "COMMAND")
+    r#test: str,
+    @cli.Command(help: "Command that checks whether the code builds, so changes that don't build aren't counted", value_name: "COMMAND")
+    build: Option<str>,
+    @cli.Command(help: "Break only files matching this pattern (repeatable); * is any text, and a pattern without / is a file name", value_name: "PATTERN")
+    only: Vec<str>,
+    @cli.Command(help: "Try at most this many changes, spread over the code (default 40)", value_name: "N")
+    limit: Option<u64>,
+    @cli.Command(help: "Copies to work in at the same time (default 4)", value_name: "N")
+    jobs: Option<u64>,
+    @cli.Command(help: "Folder for the copies (default: the temporary folder)", value_name: "FOLDER")
+    work: Option<str>,
+    @cli.Command(positional: true, help: "Repo to check (default: the current folder)", value_name: "REPO")
+    repo: Option<str>,
+}
+
+pub fn main() -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, upkeep.Git, Commands }
+{
+    try {
+        let args = cli.parse<Args>(std.os.args())?
+        provide { std.tasks.PoolTasks } { run(args)? }
+    } catch {
+        upkeep.GitFailed { message } => complain(message),
+        Refused { message } => complain(message),
+        Failure { message } => complain(message),
+        std.sys.IoError { kind, path } => complain("$kind $path"),
+        u => cli.report(u),
+    }
+}
+
+priv fn complain(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("mutant: $message")
+    2
+}
+
+pub fn run(args: Args) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, upkeep.Git, Commands }
+    fails { upkeep.GitFailed, Refused, Failure, std.sys.IoError }
+{
+    let repo = args.repo.clone() ?? "."
+    let tests = std.text.split_whitespace(args.r#test)
+    if tests.is_empty() { fail Failure { message: "--test needs a command" } }
+    let files = upkeep.nul_split(upkeep.Git.run(repo, ["ls-files", "-z", "-co", "--exclude-standard", "--deduplicate"])?)
+    let all: Vec<Breakage> = []
+    for f in files {
+        if !is_target(f) || (!args.only.is_empty() && !upkeep.matches_any(args.only, f)) { continue }
+        let text = std.sys.Fs.read_text(std.path.join(repo, f)) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
+        all.append_move(find_breakages(f, text))
+    }
+    if all.is_empty() { fail Failure { message: "found no code to break" } }
+    let chosen = spread(all, std.num.max(args.limit ?? 40, 1))
+    let jobs = std.num.clamp(args.jobs ?? 4, 1, chosen.len())
+    std.sys.Stdio.eprintln("mutant: trying ${chosen.len()} of ${all.len()} possible changes in $jobs copies")
+
+    let before = checksums(repo, files)
+    let base = args.work.clone() ?? std.sys.Env.var("TEMP") ?? std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let sandbox = Sandbox.create(base, repo, "${std.sys.Clock.wall().ns}")?
+    let plan = Plan {
+        repo: repo.clone(), files: files.clone(), breakages: chosen.clone(), tests: tests,
+        build: std.text.split_whitespace(args.build.clone() ?? ""), jobs: jobs,
+    }
+    let result = try run_all(plan, sandbox)
+    let after = checksums(repo, files)
+    sandbox.remove() catch {
+        Refused { message } => std.sys.Stdio.eprintln("mutant: the copies are still there: $message"),
+        std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("mutant: could not delete $path: $kind"),
+    }
+    for i in 0..files.len() {
+        if before[i] != after[i] { fail Failure { message: "${files[i]} changed in the repo during the run, so the results can't be trusted" } }
+    }
+    let outcomes = result?
+    let found: Vec<upkeep.Finding> = []
+    for i in 0..chosen.len() {
+        if outcomes[i] == .Survived {
+            let b = chosen[i].clone()
+            found.push(upkeep.Finding {
+                code: "survived", path: b.path, line: .Some(b.line),
+                message: "No test noticed when `${b.before.trim()}` became `${b.after.trim()}`.",
+            })
+        }
+    }
+    let counts: Vec<(str, u64)> = [
+        ("possible", all.len()), ("tried", chosen.len()), ("caught", count(outcomes, .Caught)),
+        ("timed_out", count(outcomes, .TimedOut)), ("invalid", count(outcomes, .Invalid)),
+    ]
+    std.sys.Stdio.write_out(upkeep.report_json("mutant", repo, counts, found))?
+    if found.is_empty() { 0 } else { 1 }
+}
+
+priv fn count(outcomes: Vec<Outcome>, wanted: Outcome) -> u64 {
+    let n: u64 = 0
+    for o in outcomes { if o == wanted { n += 1 } }
+    n
+}

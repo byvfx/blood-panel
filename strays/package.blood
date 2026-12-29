@@ -1,0 +1,7 @@
+/// `strays`: finds files that shouldn't be in git.
+Package {
+    name: "strays"
+    entry: "strays.main"
+    deps: [Dep { name: "upkeep", caps: [.Process] }]
+    caps: [.Env, .Process, .Stdio]
+}

@@ -1,0 +1,45 @@
+namespace upkeep
+
+test "patterns match names, folders and whole paths" {
+    assert matches("*.exr", "a/b/plate.exr")
+    assert matches("plate.exr", "a/b/plate.exr")
+    assert !matches("plate.exr", "a/b/my_plate.exr")
+    assert matches("tests/", "tests/data/plate.exr")
+    assert !matches("tests/", "my_tests/plate.exr")
+    assert matches("*/data/*.exr", "tests/data/plate.exr")
+    assert !matches("data/*.exr", "tests/data/plate.exr")
+    assert matches("a*b*c", "aXbXbXc")
+    assert !matches("a*b*c", "aXbXbX")
+    assert matches("*", "")
+    assert !matches("", "a")
+}
+
+test "a pattern made from a name by replacing a piece with a star still matches" (seed: u64, mut random: std.Tape) {
+    let name = ""
+    for _ in 0..random.pick(12) + 1 { name.push(if random.pick(2) == 0 { "a" } else { "b" }) }
+    let from = random.pick(name.len())
+    let to = from + random.pick(name.len() - from + 1)
+    let pattern = "${name[0..from]}*${name[to..name.len()]}"
+    assert matches(pattern, name)
+    assert !matches("${pattern}c", name)
+}
+
+test "runs git and passes on what it says" {
+    provide { std.sys.Host, Git.Live } {
+        assert Git.run(".", ["--version"])?.starts_with("git version")
+        let message = try { Git.run(".", ["no-such-command"])? } catch { GitFailed { message } => message }
+        assert message.contains("no-such-command")
+    }
+}
+
+test "splits git output on NUL and drops the empty tail" {
+    assert nul_split("a b\0c\nd\0") == ["a b", "c\nd"]
+    assert nul_split("").is_empty()
+}
+
+test "writes optional fields only when they are set" {
+    let plain = Finding { code: "x", path: "a \"b\"", message: "m" }
+    let full = Finding { code: "y", path: "c", line: .Some(3), message: "n", command: .Some("git x") }
+    assert report_json("t", ".", [("checked", 2)], [plain, full]) == "{\"schema\":\"t/1\",\"repo\":\".\",\"clean\":false,\"checked\":2,\"findings\":[{\"code\":\"x\",\"path\":\"a \\\"b\\\"\",\"message\":\"m\"},{\"code\":\"y\",\"path\":\"c\",\"line\":3,\"message\":\"n\",\"command\":\"git x\"}]}\n"
+    assert report_json("t", ".", [], []).contains("\"clean\":true")
+}

@@ -1,0 +1,145 @@
+/// Finds places in source code where a small change should make a test fail.
+namespace mutant
+
+/// One change to one file.
+pub struct Breakage { pub path: str, pub line: u64, pub at: u64, pub before: str, pub after: str }
+
+const LANGUAGES: Vec<str> = [".blood", ".rs", ".c", ".h", ".cpp", ".cc", ".hpp", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".go", ".java", ".cs", ".py"]
+
+/// Longer text comes before text it starts with.
+priv fn changes() -> Vec<(str, str)> {
+    [
+        (" == ", " != "), (" != ", " == "), (" <= ", " < "), (" >= ", " > "), (" < ", " <= "), (" > ", " >= "),
+        (" && ", " || "), (" || ", " && "), (" and ", " or "), (" or ", " and "),
+        (" + ", " - "), (" - ", " + "), (" += ", " -= "), (" -= ", " += "),
+        ("if !", "if "), ("if not ", "if "),
+        ("true", "false"), ("false", "true"), ("True", "False"), ("False", "True"),
+    ]
+}
+
+/// Whether to break this file: source code that isn't a test.
+pub fn is_target(path: str) -> bool {
+    let lower = std.text.lower(path)
+    let known = false
+    for e in LANGUAGES { if lower.ends_with(e) { known = true } }
+    if !known { return false }
+    let parts = lower.split("/")
+    for i in 0..parts.len() - 1 { if parts[i] == "test" || parts[i] == "tests" || parts[i] == "__tests__" { return false } }
+    let name = parts[parts.len() - 1].clone()
+    let stem = name[0..name.find(".") ?? name.len()].clone()
+    !(stem.starts_with("test_") || stem.ends_with("_test") || stem.ends_with("_tests") || stem == "tests" || stem == "conftest"
+        || name.contains(".test.") || name.contains(".spec."))
+}
+
+/// How a language writes strings and comments.
+@derive(Copy) priv enum Style { Python, Script, Other }
+
+priv fn style_of(path: str) -> Style {
+    let lower = std.text.lower(path)
+    if lower.ends_with(".py") { return .Python }
+    for e in ["js", "ts", "jsx", "tsx"] { if lower.ends_with(e) { return .Script } }
+    .Other
+}
+
+pub fn find_breakages(path: str, text: str) -> Vec<Breakage> {
+    let style = style_of(path)
+    let python = style is .Python
+    let list = changes()
+    let found: Vec<Breakage> = []
+    let line: u64 = 1
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        // Rust keeps its unit tests at the end of the file.
+        if c == '#' && starts_at(text, i, "#[cfg(test)]") { break }
+        let end = skip_end(text, i, style)
+        if end > i {
+            while i < end {
+                if text.byte(i) == '\n' { line += 1 }
+                i += 1
+            }
+            continue
+        }
+        for change in list {
+            if starts_at(text, i, change.0) && is_whole_word(text, i, change.0) {
+                // `and` and `or` are operators only in Python.
+                if !python && (change.0 == " and " || change.0 == " or " || change.0 == "if not ") { continue }
+                found.push(Breakage { path: path.clone(), line: line, at: i, before: change.0.clone(), after: change.1.clone() })
+                break
+            }
+        }
+        if c == '\n' { line += 1 }
+        i += 1
+    }
+    found
+}
+
+/// The text with this one change made.
+pub fn apply(b: Breakage, text: str) -> str {
+    "${text[0..b.at]}${b.after}${text[b.at + b.before.len()..text.len()]}"
+}
+
+/// Where the comment, string or character at `i` ends, or `i` if there is none.
+priv fn skip_end(s: str, i: u64, style: Style) -> u64 {
+    let c = s.byte(i)
+    if style is .Python {
+        if c == '#' { return line_end(s, i) }
+        for q in ["\"\"\"", "'''"] { if starts_at(s, i, q) { return after(s, i + 3, q) } }
+        if c == '"' || c == '\'' { return string_end(s, i) }
+        return i
+    }
+    if starts_at(s, i, "//") { return line_end(s, i) }
+    if starts_at(s, i, "/*") { return after(s, i + 2, "*/") }
+    if c == '"' || c == '`' { return string_end(s, i) }
+    if c == '\'' {
+        if style is .Script { return string_end(s, i) }
+        return char_end(s, i)
+    }
+    i
+}
+
+/// Where a character such as 'a' or '\n' ends. A Rust lifetime such as 'a has no closing quote, so it ends at once.
+priv fn char_end(s: str, i: u64) -> u64 {
+    if i + 1 < s.len() && s.byte(i + 1) == '\\' { return string_end(s, i) }
+    // One character is at most 4 bytes.
+    for j in i + 2..std.num.min(i + 6, s.len()) { if s.byte(j) == '\'' { return j + 1 } }
+    i
+}
+
+priv fn string_end(s: str, i: u64) -> u64 {
+    let quote = s.byte(i)
+    let j = i + 1
+    while j < s.len() {
+        let c = s.byte(j)
+        if c == '\\' {
+            j += 2
+            continue
+        }
+        if c == quote { return j + 1 }
+        j += 1
+    }
+    s.len()
+}
+
+priv fn line_end(s: str, i: u64) -> u64 { s.find_from("\n", i) ?? s.len() }
+
+priv fn after(s: str, from: u64, close: str) -> u64 {
+    let at = s.find_from(close, std.num.min(from, s.len())) ?? return s.len()
+    at + close.len()
+}
+
+priv fn starts_at(s: str, i: u64, what: str) -> bool {
+    if i + what.len() > s.len() { return false }
+    for k in 0..what.len() { if s.byte(i + k) != what.byte(k) { return false } }
+    true
+}
+
+/// `true` inside `is_true` or `trueish` is part of a name.
+priv fn is_whole_word(s: str, i: u64, word: str) -> bool {
+    if !std.text.is_ascii_alpha(word.byte(0)) { return true }
+    if i > 0 && is_name(s.byte(i - 1)) { return false }
+    let end = i + word.len()
+    !is_name(word.byte(word.len() - 1)) || end == s.len() || !is_name(s.byte(end))
+}
+
+priv fn is_name(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }

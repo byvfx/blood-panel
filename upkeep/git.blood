@@ -1,0 +1,34 @@
+namespace upkeep
+
+pub struct GitFailed { pub message: str }
+
+/// Runs git on a repo. The tools only ask questions, so no command here may change the repo.
+pub shareable service Git default Git.Live {
+    fn run(repo: str, args: Vec<str>) -> str fails { GitFailed };
+}
+
+pub layer Git.Live: Git needs { std.sys.Process } {
+    fn run(repo: str, args: Vec<str>) -> str fails { GitFailed } {
+        let cmd = std.sys.command("git")
+        // Without this flag even `git status` may rewrite the index.
+        for a in ["--no-optional-locks", "-C", repo.clone()] { std.sys.arg(mut cmd, a) }
+        for a in args { std.sys.arg(mut cmd, a) }
+        std.sys.timeout(mut cmd, 60_000_000_000)
+        let out = std.sys.Process.run_status(cmd) catch {
+            std.sys.IoError { kind, .. } => fail GitFailed { message: "could not run git: $kind" }
+        }
+        if out.timed_out { fail GitFailed { message: "git took longer than 60 seconds" } }
+        if out.status is .Code { code } && code == 0 { return out.stdout.clone() }
+        fail GitFailed { message: out.stderr.trim() }
+    }
+}
+
+/// The entries of git's `-z` output.
+pub fn nul_split(text: str) -> Vec<str> {
+    [e.clone() for e in text.split("\0") if !e.is_empty()]
+}
+
+/// Paths in the index, with `/` between folders.
+pub fn tracked_files(repo: str) -> Vec<str> needs { Git } fails { GitFailed } {
+    nul_split(Git.run(repo, ["ls-files", "-z"])?)
+}

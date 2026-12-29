@@ -1,0 +1,149 @@
+/// Copies the repo, breaks one thing at a time in the copies, and runs the tests there.
+namespace mutant
+
+@derive(Copy, Eq, Show)
+pub enum Outcome {
+    /// A test failed, as it should.
+    Caught,
+    /// The tests never finished, which also shows that something is wrong.
+    TimedOut,
+    /// Every test passed.
+    Survived,
+    /// The broken code didn't build, so the tests had no chance to notice.
+    Invalid,
+}
+
+pub struct Plan {
+    pub repo: str,
+    /// Files to copy, with `/` between folders.
+    pub files: Vec<str>,
+    pub breakages: Vec<Breakage>,
+    pub tests: Vec<str>,
+    /// Runs before the tests. If it fails, the breakage doesn't count.
+    pub build: Vec<str>,
+    pub jobs: u64,
+}
+
+pub struct Failure { pub message: str }
+
+/// Runs a command in a folder.
+pub shareable service Commands default Commands.Live {
+    fn run(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output fails { std.sys.IoError };
+}
+
+pub layer Commands.Live: Commands needs { std.sys.Process } {
+    fn run(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output fails { std.sys.IoError } {
+        let cmd = std.sys.command(words[0])
+        for i in 1..words.len() { std.sys.arg(mut cmd, words[i]) }
+        std.sys.in_dir(mut cmd, folder)
+        std.sys.timeout(mut cmd, timeout_ms * 1_000_000)
+        std.sys.Process.run_status(cmd) catch {
+            // On Windows a timeout arrives as an error, not as `timed_out`.
+            std.sys.IoError { kind: .TimedOut, .. } => std.sys.Output { status: .Unknown, stdout: "", stderr: "", timed_out: true },
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        }
+    }
+}
+
+const FIRST_RUN_MS: u64 = 1_200_000
+
+/// The outcome of each breakage, in order.
+pub fn run_all(p: Plan, s: Sandbox) -> Vec<Outcome>
+    needs { std.sys.Fs, std.tasks.Tasks, Commands } fails { Failure }
+{
+    let copies: Vec<u64> = [j for j in 0..p.jobs]
+    let results = std.tasks.par_map(copies, { j => try run_copy(p, s, j) })
+    let outcomes: Vec<Outcome> = Vec.filled(p.breakages.len(), .Invalid)
+    for j in 0..results.len() {
+        match results[j] {
+            .Err(e) => fail Failure { message: e.message.clone() },
+            .Ok(list) => { for k in 0..list.len() { outcomes[j + k * p.jobs] = list[k] } },
+        }
+    }
+    outcomes
+}
+
+/// Handles every `jobs`-th breakage, starting at `copy`.
+priv fn run_copy(p: Plan, s: Sandbox, copy: u64) -> Vec<Outcome> needs { std.sys.Fs, Commands } fails { Failure } {
+    for f in p.files { copy_file(p.repo, s, copy, f)? }
+    let folder = s.copy_dir(copy)
+    // Unbroken code has to pass, or a failure would prove nothing. This also shows how long the tests take.
+    let limit = 10_000u64
+    for words in [p.build.clone(), p.tests.clone()] {
+        if words.is_empty() { continue }
+        let out = command(words, folder, FIRST_RUN_MS)?
+        if !passed(out) {
+            fail Failure { message: "`${std.text.join(words, " ")}` fails before anything is broken:\n${tail(out)}" }
+        }
+        limit += out.elapsed_ms * 5
+    }
+    let outcomes: Vec<Outcome> = []
+    let i = copy
+    while i < p.breakages.len() {
+        let b = p.breakages[i].clone()
+        let original = read(s, copy, b.path)?
+        write(s, copy, b.path, std.bytes.of_str(apply(b, original)))?
+        let outcome = judge(p, folder, limit)?
+        write(s, copy, b.path, std.bytes.of_str(original))?
+        outcomes.push(outcome)
+        i += p.jobs
+    }
+    outcomes
+}
+
+priv fn judge(p: Plan, folder: str, limit: u64) -> Outcome needs { Commands } fails { Failure } {
+    if !p.build.is_empty() && !passed(command(p.build, folder, limit)?) { return .Invalid }
+    let out = command(p.tests, folder, limit)?
+    if out.timed_out { .TimedOut } else if passed(out) { .Survived } else { .Caught }
+}
+
+priv fn passed(o: std.sys.Output) -> bool {
+    !o.timed_out && (if o.status is .Code { code } { code == 0 } else { false })
+}
+
+priv fn command(words: Vec<str>, folder: str, timeout_ms: u64) -> std.sys.Output needs { Commands } fails { Failure } {
+    Commands.run(words, folder, timeout_ms) catch {
+        std.sys.IoError { kind, .. } => fail Failure { message: "could not run ${words[0]}: $kind" }
+    }
+}
+
+/// The last lines of what a command printed.
+priv fn tail(o: std.sys.Output) -> str {
+    let lines = "${o.stdout}\n${o.stderr}".trim().lines()
+    let from = if lines.len() > 15 { lines.len() - 15 } else { 0 }
+    std.text.join(lines.slice(from, lines.len()), "\n")
+}
+
+priv fn copy_file(repo: str, s: Sandbox, copy: u64, rel: str) needs { std.sys.Fs } fails { Failure } {
+    let bytes = std.sys.Fs.read(std.path.join(repo, rel)) catch {
+        // Deleted in the working folder, or a submodule's folder.
+        std.sys.IoError { kind: .NotFound | .IsDir | .Denied, .. } => return
+        std.sys.IoError { kind, .. } => fail Failure { message: "could not read $rel: $kind" }
+    }
+    write(s, copy, rel, bytes)?
+}
+
+/// Reads from the copy, never from the repo, so a file edited meanwhile can't get in.
+priv fn read(s: Sandbox, copy: u64, rel: str) -> str needs { std.sys.Fs } fails { Failure } {
+    std.sys.Fs.read_text(std.path.join(s.copy_dir(copy), rel)) catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail Failure { message: "could not read the copy of $rel" }
+    }
+}
+
+priv fn write(s: Sandbox, copy: u64, rel: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { Failure } {
+    s.write(copy, rel, bytes) catch {
+        Refused { message } => fail Failure { message: message }
+        std.sys.IoError { kind, path } => fail Failure { message: "could not write $path: $kind" }
+    }
+}
+
+/// `limit` breakages spread evenly over the list.
+pub fn spread(all: Vec<Breakage>, limit: u64) -> Vec<Breakage> {
+    if all.len() <= limit { return all.clone() }
+    [all[i * all.len() / limit].clone() for i in 0..limit]
+}
+
+/// A checksum per file, to prove that the repo didn't change. A missing file counts as empty.
+pub fn checksums(repo: str, files: Vec<str>) -> Vec<str> needs { std.sys.Fs } {
+    [std.enc.hex_str(std.crypto.sha256(std.sys.Fs.read(std.path.join(repo, f)) ?? [])) for f in files]
+}

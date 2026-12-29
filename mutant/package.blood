@@ -1,0 +1,7 @@
+/// `mutant`: breaks code on purpose, in copies, to find what the tests don't notice.
+Package {
+    name: "mutant"
+    entry: "mutant.main"
+    deps: [Dep { name: "upkeep", caps: [.Process] }]
+    caps: [.Clock, .Env, .Fs, .Process, .Scheduler, .Stdio]
+}

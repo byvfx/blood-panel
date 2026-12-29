@@ -1,0 +1,7 @@
+/// `branchsweep`: finds leftover branches, worktrees and stashes.
+Package {
+    name: "branchsweep"
+    entry: "branchsweep.main"
+    deps: [Dep { name: "upkeep", caps: [.Process] }]
+    caps: [.Clock, .Env, .Process, .Stdio]
+}

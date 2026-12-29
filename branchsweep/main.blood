@@ -1,0 +1,36 @@
+namespace branchsweep
+
+/// Finds leftover branches, worktrees and stashes.
+@derive(cli.Command)
+@cli.Command(name: "branchsweep", version: "0.1.0", after_help: "Reports merged and abandoned branches, worktrees that are finished with, and old stashes.\nEach finding has a command for you to run. branchsweep never runs them. When a branch still\nhas commits of its own, the command shows them instead of deleting the branch.\n\nIt works from what git knows locally, so run git fetch --prune first.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  branchsweep\n  branchsweep --base origin/develop --days 30 C:\\floki\n")
+pub struct Args {
+    @cli.Command(help: "The branch finished work goes into (default: the remote's default branch, main or master)", value_name: "BRANCH")
+    base: Option<str>,
+    @cli.Command(help: "Report unmerged branches and stashes untouched for more than this many days (default 90)", value_name: "N")
+    days: Option<u32>,
+    @cli.Command(positional: true, help: "Repo to check (default: the current folder)", value_name: "REPO")
+    repo: Option<str>,
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Stdio, upkeep.Git } {
+    try {
+        run(cli.parse<Args>(std.os.args())?)?
+    } catch {
+        upkeep.GitFailed { message } => {
+            std.sys.Stdio.eprintln("branchsweep: $message")
+            2
+        },
+        std.sys.IoError { .. } => 2,
+        u => cli.report(u),
+    }
+}
+
+pub fn run(args: Args) -> u8 needs { std.sys.Clock, std.sys.Stdio, upkeep.Git } fails { upkeep.GitFailed, std.sys.IoError } {
+    let repo = args.repo.clone() ?? "."
+    let state = read_state(repo, args.base)?
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let found = find_leftovers(state, now, (args.days ?? 90).to_i64())
+    let checked = state.branches.len() + state.worktrees.len() + state.stashes.len()
+    std.sys.Stdio.write_out(upkeep.report_json("branchsweep", repo, [("checked", checked)], found))?
+    if found.is_empty() { 0 } else { 1 }
+}

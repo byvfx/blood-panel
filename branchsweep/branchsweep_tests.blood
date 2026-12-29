@@ -1,0 +1,147 @@
+namespace branchsweep
+
+const NOW: i64 = 200 * DAY
+
+/// A repo with one worktree on main and the given branches.
+priv fn state(branches: Vec<Branch>) -> State {
+    let all: Vec<Branch> = [branch("main")]
+    all.append_cloned(branches)
+    State {
+        repo: "C:/r", base: "origin/main", base_commit: "tip", branches: all,
+        worktrees: [Worktree { path: "C:/r", branch: .Some("main"), locked: false, prunable: false }], stashes: [],
+    }
+}
+
+/// An unmerged branch with a commit today.
+priv fn branch(name: str) -> Branch {
+    Branch { name: name.clone(), commit: "own", gone: false, time: NOW, merged: false }
+}
+
+/// Each finding as "code path command".
+priv fn report(s: State) -> Vec<str> {
+    ["${f.code} ${f.path} ${f.command ?? "none"}" for f in find_leftovers(s, NOW, 90)]
+}
+
+test "a fresh repo is clean" {
+    assert report(state([branch("work")])) == []
+}
+
+test "reports merged, gone and old branches with the right command" {
+    let merged = Branch { merged: true, ..branch("done") }
+    let gone = Branch { gone: true, ..branch("squashed") }
+    let old = Branch { time: NOW - 91 * DAY, ..branch("idea") }
+    assert report(state([merged, gone, old])) == [
+        "merged_branch done git -C C:/r branch -d done",
+        "gone_branch squashed git -C C:/r log --oneline origin/main..squashed",
+        "old_branch idea git -C C:/r log --oneline origin/main..idea",
+    ]
+}
+
+test "never offers to delete a branch that has its own commits" {
+    let gone = Branch { gone: true, time: 0, ..branch("a") }
+    for line in report(state([gone])) { assert !line.contains("branch -") }
+}
+
+test "leaves the base, the checked-out branch and new branches alone" {
+    let base = Branch { merged: true, time: 0, gone: true, ..branch("main") }
+    let fresh = Branch { merged: true, commit: "tip", ..branch("new") }
+    let current = Branch { merged: true, ..branch("current") }
+    let s = state([fresh, current])
+    s.branches[0] = base
+    s.worktrees[0].branch = .Some("current")
+    assert report(s) == []
+    let exactly = Branch { time: NOW - 90 * DAY, ..branch("recent") }
+    assert report(state([exactly])) == []
+}
+
+test "a merged worktree goes before its branch" {
+    let s = state([Branch { merged: true, ..branch("done") }])
+    s.worktrees.push(Worktree { path: "C:/r wt", branch: .Some("done"), locked: false, prunable: false })
+    assert report(s) == [
+        "merged_worktree C:/r wt git -C C:/r worktree remove 'C:/r wt'",
+        "merged_branch done git -C C:/r branch -d done",
+    ]
+    assert find_leftovers(s, NOW, 90)[1].message.contains("worktree first")
+}
+
+test "leaves locked, detached and busy worktrees alone" {
+    let s = state([Branch { merged: true, ..branch("done") }, Branch { time: 0, ..branch("busy") }])
+    s.worktrees.push(Worktree { path: "a", branch: .Some("done"), locked: true, prunable: true })
+    s.worktrees.push(Worktree { path: "b", branch: .None, locked: false, prunable: false })
+    s.worktrees.push(Worktree { path: "c", branch: .Some("busy"), locked: false, prunable: false })
+    assert report(s) == ["merged_branch done git -C C:/r branch -d done"]
+}
+
+test "one prune command covers all missing worktrees" {
+    let s = state([])
+    for p in ["a", "b"] { s.worktrees.push(Worktree { path: p.clone(), branch: .None, locked: false, prunable: true }) }
+    assert report(s) == ["missing_worktree a git -C C:/r worktree prune", "missing_worktree b none"]
+}
+
+test "reports old stashes only" {
+    let s = state([])
+    s.stashes = [
+        Stash { name: "stash@{0}", time: NOW, subject: "new" }, Stash { name: "stash@{1}", time: 0, subject: "WIP on main" },
+    ]
+    s.stashes.push(Stash { name: "stash@{2}", time: NOW - 90 * DAY, subject: "exactly 90 days" })
+    assert report(s) == ["old_stash stash@{1} git -C C:/r stash show -p 'stash@{1}'"]
+    assert find_leftovers(s, NOW, 90)[0].message == "200 days old: WIP on main"
+}
+
+test "commands are safe to paste" {
+    assert git_command("a b", ["x$(calc)", "y;z"]) == .Some("git -C 'a b' 'x$(calc)' 'y;z'")
+    assert git_command(".", [""]) == .Some("git -C . ''")
+    for bad in ["it's", "a\u{2019};calc", "\u{2018}"] { assert git_command(".", [bad.clone()]) == .None }
+}
+
+test "reads git's branch list" {
+    let text = "refs/heads/a/b\0c1\0[gone]\05\nrefs/heads/c\0c2\0[ahead 1]\06\nrefs/heads/d\0c3\0\07\n"
+    let found = parse_branches(text, ["refs/heads/c"])
+    assert ["${b.name} ${b.commit} ${b.gone} ${b.time} ${b.merged}" for b in found]
+        == ["a/b c1 true 5 false", "c c2 false 6 true", "d c3 false 7 false"]
+}
+
+test "reads git's worktree list" {
+    let text = "worktree C:/r\0HEAD 1\0branch refs/heads/main\0\0worktree C:/r wt\0HEAD 2\0detached\0locked on a USB disk\0\0worktree C:/x\0HEAD 3\0branch refs/heads/x\0prunable gitdir file points to non-existent location\0\0"
+    let found = parse_worktrees(text)
+    assert ["${w.path} ${w.branch ?? "-"} ${w.locked} ${w.prunable}" for w in found]
+        == ["C:/r main false false", "C:/r wt - true false", "C:/x x false true"]
+}
+
+test "reads git's stash list" {
+    let found = parse_stashes("stash@{0}\012\0WIP on main: 1 x\n")
+    assert found.len() == 1
+    assert found[0].time == 12
+    assert found[0].subject == "WIP on main: 1 x"
+}
+
+test "reads its command line" {
+    let a = cli.parse<Args>(["--base", "dev", "--days", "30", "repo"])?
+    assert a.base == .Some("dev")
+    assert a.days == .Some(30)
+    assert a.repo == .Some("repo")
+}
+
+/// Has no origin and no main, only master.
+priv layer CannedGit: upkeep.Git {
+    fn run(repo: str, args: Vec<str>) -> str fails { upkeep.GitFailed } {
+        if args.contains("--abbrev-ref") {
+            if args.contains("master") { return "master\n" }
+            fail upkeep.GitFailed { message: "" }
+        }
+        if args[0] == "rev-parse" { return "tip\n" }
+        if args[0] == "worktree" { return "worktree /r\0branch refs/heads/master\0\0" }
+        if args[0] == "stash" { return "stash@{0}\099999999999\0new\n" }
+        if args[1].starts_with("--merged") { return "refs/heads/master\nrefs/heads/done\n" }
+        "refs/heads/master\0tip\0\00\nrefs/heads/done\0old\0\00\n"
+    }
+}
+
+test "falls back to master and reports through run" {
+    provide { CannedGit, std.sys.Clock.Fixed, std.sys.Stdio.Capture } {
+        assert run(Args { base: .None, days: .None, repo: .Some("/r") })? == 1
+        let out = std.sys.Stdio.Capture.stdout_text()?
+        assert out.contains("\"checked\":4,\"findings\":[{\"code\":\"merged_branch\",\"path\":\"done\",")
+        assert out.contains("Every commit is in master.")
+    }
+}

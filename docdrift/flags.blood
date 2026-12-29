@@ -1,0 +1,103 @@
+/// Checks the flags of commands in the docs against the commands' own help.
+namespace docdrift
+
+/// A command whose help was read. `words` is how the docs call it, such as `["cargo", "test"]`.
+pub struct Known { pub words: Vec<str>, pub flags: Set<str> }
+
+const ALWAYS: Vec<str> = ["--help", "-h", "--version", "-V"]
+
+/// Every `--long` and `-s` flag a help text mentions.
+pub fn flags_in(help: str) -> Set<str> {
+    let flags: Set<str> = Set.new()
+    let i: u64 = 0
+    while i < help.len() {
+        if help.byte(i) == '-' && (i == 0 || !is_name_byte(help.byte(i - 1))) {
+            let end = i
+            while end < help.len() && is_name_byte(help.byte(end)) { end += 1 }
+            let _ = flags.insert(help[i..end].clone())
+            i = end
+        } else {
+            i += 1
+        }
+    }
+    flags
+}
+
+pub fn check_flags(doc_path: str, snippets: Vec<Snippet>, known: Vec<Known>) -> Vec<upkeep.Finding> {
+    let found: Vec<upkeep.Finding> = []
+    for s in snippets {
+        for words in commands_in(s.text) {
+            if best_match(words, known) is .Some(i) {
+                for flag in flags_of(words, known[i].words.len()) {
+                    if !known[i].flags.contains(flag) && !ALWAYS.contains(flag) {
+                        let name = std.text.join(known[i].words, " ")
+                        found.push(upkeep.Finding {
+                            code: "unknown_flag", path: doc_path.clone(), line: .Some(s.line),
+                            message: "The help of $name doesn't mention $flag.",
+                        })
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The separate commands on a line, as words. `a | b` and `a && b` hold two each.
+priv fn commands_in(text: str) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let words: Vec<str> = []
+    for w in std.text.split_whitespace(text) {
+        if w == "#" { break }
+        if w == "|" || w == "&&" || w == "||" || w == ";" {
+            out.push(std.mem.take(mut words))
+        } else if !(words.is_empty() && (w == "$" || w == ">" || w == "PS>")) {
+            words.push(if words.is_empty() { program_name(w) } else { w.clone() })
+        }
+    }
+    out.push(words)
+    out
+}
+
+/// `.\tools\exrpeek.exe` is called `exrpeek`.
+priv fn program_name(word: str) -> str {
+    let name = upkeep.file_name(word.replace("\\", "/"))
+    if std.text.lower(name).ends_with(".exe") { name[0..name.len() - 4].clone() } else { name }
+}
+
+/// The known command with the most matching words, so `cargo test` wins over `cargo`.
+priv fn best_match(words: Vec<str>, known: Vec<Known>) -> Option<u64> {
+    let best: Option<u64> = .None
+    let length: u64 = 0
+    for i in 0..known.len() {
+        let k = known[i].words.clone()
+        if k.len() <= length || k.len() > words.len() { continue }
+        let same = true
+        for j in 0..k.len() { if k[j] != words[j] { same = false } }
+        if same {
+            best = .Some(i)
+            length = k.len()
+        }
+    }
+    best
+}
+
+priv fn flags_of(words: Vec<str>, from: u64) -> Vec<str> {
+    let flags: Vec<str> = []
+    for i in from..words.len() {
+        let w = words[i].clone()
+        if w == "--" { break }
+        let name = w[0..w.find("=") ?? w.len()].clone()
+        let long = name.len() > 2 && name.starts_with("--") && std.text.is_ascii_alnum(name.byte(2))
+        let short = name.len() == 2 && name.starts_with("-") && std.text.is_ascii_alpha(name.byte(1))
+        if long || short { flags.push(trim_punctuation(name)) }
+    }
+    flags
+}
+
+/// `--all,` and `--all]` mean `--all`.
+priv fn trim_punctuation(flag: str) -> str {
+    let end: u64 = 0
+    while end < flag.len() && is_name_byte(flag.byte(end)) { end += 1 }
+    flag[0..end].clone()
+}
