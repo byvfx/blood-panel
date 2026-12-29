@@ -43,6 +43,28 @@ The copy step from BjornIO: a plan goes in, renamed copies come out.
 Read PNG, JPEG or TIFF frames, resize them and write one labelled sheet.
 - **Tests Blood on:** the `image` package and running work in parallel.
 
+## Repo upkeep
+
+Four checkers for any repo. They only report: none of them deletes or edits anything in the repo it checks. Like
+`exrpeek`, they print JSON and exit with 0 for clean, 1 for findings and 2 for wrong usage, so an agent or a pre-commit
+hook can run them.
+
+### 9. `strays`: files that shouldn't be in git (S)
+Reads `git ls-files` and reports build outputs, backups, stray EXRs, very large files and names that look like secrets.
+- **Done when:** it finds planted examples of each kind and stays quiet on a clean repo.
+
+### 10. `docdrift`: docs that no longer match the repo (S to M)
+Reports links to missing files, folders the README doesn't mention, and commands that use flags that don't exist.
+- **Risk:** false alarms, which would make people ignore it.
+
+### 11. `mutant`: breakages the tests don't notice (M)
+Breaks code on purpose in a safe copy, runs the tests and reports which breakages they miss.
+- **Tests Blood on:** launching other programs and running work in parallel.
+- **Must:** refuse to run outside a copy, and prove afterwards that the original didn't change.
+
+### 12. `branchsweep`: leftover branches, worktrees and stashes (S)
+Reads git's output and prints the cleanup commands for a person to run.
+
 ## Riskier
 
 ### 8. `flipbook`: native frame player (L)
