@@ -2,7 +2,7 @@ namespace branchsweep
 
 /// Finds leftover branches, worktrees and stashes.
 @derive(cli.Command)
-@cli.Command(name: "branchsweep", version: "0.1.0", after_help: "Reports merged and abandoned branches, worktrees that are finished with, and old stashes.\nMost findings have a command for you to run. branchsweep never runs them. When a branch still\nhas commits of its own, the command shows them instead of deleting the branch. A worktree with ignored files other\nthan caches gets no command, because git would delete those files without asking.\n\nIt works from what git knows locally, so run git fetch --prune first.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  branchsweep\n  branchsweep --base origin/develop --days 30 C:\\work\\game\n")
+@cli.Command(name: "branchsweep", version: "0.2.0", after_help: "Reports merged and abandoned branches, worktrees that are finished with, and old stashes.\nMost findings have a command for you to run. branchsweep never runs them. When a branch still\nhas commits of its own, the command shows them instead of deleting the branch. A worktree with ignored files other\nthan caches gets no command, because git would delete those files without asking.\n\nIt works from what git knows locally, so run git fetch --prune first.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  branchsweep\n  branchsweep --base origin/develop --days 30 C:\\work\\game\n")
 pub struct Args {
     @cli.Command(help: "The branch finished work goes into (default: the remote's default branch, main or master)", value_name: "BRANCH")
     base: Option<str>,
