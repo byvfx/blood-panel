@@ -21,8 +21,7 @@ rack of test tubes to click on.
 
 - [Use the tools in earnest](docs/production.md): how to run them in git hooks, in CI and with coding agents, and
   where each one falls short.
-- [Learn Blood from this repo](docs/learn-blood.md): where to start reading, a first change to try, and the traps I
-  fell into so you don't have to.
+- [What I learned using Blood](docs/using-blood.md): the traps I hit, what I liked, and whether I'd use it again.
 - [Can AI models write Blood?](docs/model-test.md) I gave four of them the docs and a compiler to find out.
 
 > [!WARNING]
@@ -109,7 +108,7 @@ The four repo checkers use the current folder's repo unless you name another one
 | `exrpeek` | The EXR command |
 | `exr` | The OpenEXR header parser behind it: no file access, no dependencies |
 | `exr_fixtures` | Builds small EXR files for tests |
-| `framegaps` | The frame finder, and the easiest code to start reading |
+| `framegaps` | The frame finder |
 | `publish_gate` | An approval rule for work done by AI agents, with a proof in its tests. An example, not a tool |
 | `docs` | The guides, and the test with AI models |
 | `tools` | Scripts that check everything and pack a release, and the [docs site](tools/site/README.md) |

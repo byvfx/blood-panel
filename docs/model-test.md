@@ -46,10 +46,10 @@ little memory to read them in.
   Haiku and Fable said in their reports that such files are missed. The reference version misses them too, and it
   never crossed my mind to test for it.
 
-## Try it with your own agent
+## What I'd do again
 
-1. Have it read `blood guide`, `blood guide language` and `blood guide traps` before it writes anything.
-2. Let it run `blood check` itself. None of the first drafts compiled, so it needs the compiler's messages.
-3. Give it a spec with the edge cases written down, and keep some tests to yourself.
+- Have the agent read `blood guide`, `blood guide language` and `blood guide traps` before it writes anything.
+- Let it run `blood check` itself. None of the first drafts compiled, so it needs the compiler's messages.
+- Write the edge cases into the spec, including the size limit I forgot, and keep some tests to myself.
 
-If you're learning Blood yourself, [start here](learn-blood.md). It lists the traps I know of.
+The traps I hit myself are in [What I learned using Blood](using-blood.md).

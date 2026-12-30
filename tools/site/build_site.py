@@ -13,7 +13,7 @@ REPO = HERE.parents[1]
 GITHUB = "https://github.com/byvfx/blood-panel"
 e = html.escape
 
-NAV = [("index.html", "Home"), ("tools.html", "The panel"), ("production.html", "Use it"), ("learn-blood.html", "Learn Blood"), ("model-test.html", "AI test"), ("notes.html", "Lab notes")]
+NAV = [("index.html", "Home"), ("tools.html", "The panel"), ("production.html", "Use the tools"), ("using-blood.html", "Using Blood"), ("model-test.html", "AI test"), ("notes.html", "Lab notes")]
 # Name, cap colour, how full the tube is, what it tests, one line about it, how to run it.
 TOOLS = [
     ("strays", "#8e6bbf", 62, "Foreign bodies: files that shouldn't be in git", "Finds passwords, backups, build outputs, renders and huge files that ended up in git.", "strays"),
@@ -77,7 +77,7 @@ DROP = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 6 7 9 7 13a
 
 def prose(source, text):
     """Markdown from the repo. Links to other files lead to this site's pages if they have one, and otherwise to GitHub."""
-    pages = {"docs/production.md": "production.html", "docs/learn-blood.md": "learn-blood.html", "docs/model-test.md": "model-test.html", "IDEAS.md": "notes.html", "README.md": "index.html"}
+    pages = {"docs/production.md": "production.html", "docs/using-blood.md": "using-blood.html", "docs/model-test.md": "model-test.html", "IDEAS.md": "notes.html", "README.md": "index.html"}
     folder = pathlib.PurePosixPath(source).parent
 
     def link(m):
@@ -164,7 +164,7 @@ def main():
     pages = {
         "index.html": home(specimens), "tools.html": tools_page(specimens),
         "production.html": doc_page("production.html", "docs/production.md", read("docs/production.md"), "The tools in git hooks, CI and coding agents, and what each one can't do."),
-        "learn-blood.html": doc_page("learn-blood.html", "docs/learn-blood.md", read("docs/learn-blood.md"), "A tour of small, real programs for people new to the Blood language."),
+        "using-blood.html": doc_page("using-blood.html", "docs/using-blood.md", read("docs/using-blood.md"), "The traps I hit building six small tools in Blood, what I liked, and whether I'd use it again."),
         "model-test.html": doc_page("model-test.html", "docs/model-test.md", read("docs/model-test.md"), "Four Claude models each wrote the same program in Blood from the docs alone. How they did, and what I learned."),
         "notes.html": doc_page("notes.html", "NOTES.md", notes_text(), "What I learned about Blood, git and Python while making the tools."),
     }

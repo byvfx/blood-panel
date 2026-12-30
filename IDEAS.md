@@ -92,7 +92,8 @@ From the repo checkers, 2026-12-29:
 
 - Swapping git, the file system and other programs for fakes in tests is easy, because each is a service. I'd miss this
   in other languages.
-- `std.path.is_abs` knows only Unix paths, even on Windows. Use `std.path.is_abs_in` with `std.path.host_flavor()`.
+- `std.path.is_abs` knows only Unix paths, even on Windows. `std.path.is_abs_in` with
+  `std.path.host_flavor()` gets it right.
 - A command that times out on Windows raises an `IoError` of kind `.TimedOut` instead of setting `timed_out`.
 - In-memory files use Unix paths, so my tests happily passed while both of these were broken. Tests on real folders
   found them.
@@ -103,7 +104,7 @@ From `publish_gate`, 2026-12-30:
   that could drift away from it.
 - A counterexample reads like a bug report. Checkpoint, read, edit, approve, publish: the person approved what they had
   read, but something newer went out.
-- Also prove that the answer is sometimes yes. A gate that refuses everything never breaks a safety rule.
+- I had to prove that the answer is sometimes yes, too. A gate that refuses everything never breaks a safety rule.
 - Trying all 3,270 situations takes under 3 seconds, compiling included.
 - A package that only one test needs is still downloaded for the whole workspace, even to build something else.
 
