@@ -18,23 +18,24 @@ Treat them as an extra pair of eyes. Don't make them the only guard on anything 
   compares every file before and after, `.git` included. `mutant` still deserves some thought, because it
   [runs your tests](#mutant).
 
-## Build once, then copy
+## Get the programs
 
-There's no need to compile the tools in every repo that uses them. Build them once and pass the programs around:
+The easy way is the zip from the [latest release](https://github.com/byvfx/blood-panel/releases/latest). Would you
+rather build them from code you've read? Do it once, and pass the programs around:
 
 ```powershell
 git checkout <a commit you have looked at>
 pwsh tools/check.ps1
 ```
 
-You'll find the six programs in `dist`, along with a `SHA256SUMS.txt`. Put that folder on your `PATH` and you're set,
-with a few things to know:
+You'll find the six programs in `dist`, along with a `SHA256SUMS.txt`. Either way, put the folder on your `PATH` and
+you're set, with a few things to know:
 
 - **On another computer** they need the [Microsoft Visual C++
   Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for x64, which most Windows
   computers already have. The repo checkers also need git.
-- **Older processors:** Blood builds for processors with AVX2, and the programs won't start without it. For others, set
-  `$env:BLOOD_CPU = "x86-64"` before you build.
+- **Older processors:** the ones in the zip run on any 64-bit Intel or AMD processor. Your own builds need AVX2, unless
+  you set `$env:BLOOD_CPU = "x86-64"` before you build.
 - **They aren't signed,** so Windows may warn about copies downloaded from the internet.
 
 ## In a git hook

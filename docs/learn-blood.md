@@ -6,7 +6,8 @@ it's all about Blood 0.0.26.
 
 ## Set up
 
-Install Blood as the [quick start](../README.md#quick-start) says, then check that it works, from the top of this repo:
+Install Blood as the [README](../README.md#build-them-yourself) says, then check that it works, from the top of this
+repo:
 
 ```powershell
 blood check

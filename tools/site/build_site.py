@@ -120,11 +120,8 @@ def home(specimens):
 <p>All your tests pass. Great! But would they still pass if the code were wrong? <code>mutant</code> finds out by breaking one thing at a time and running your tests again.</p>
 <p>Have a go. Click a highlighted part of this function to break it, and watch the tests.</p><p id="verdict" aria-live="polite"></p></div>
 <div class="toy"><pre id="toy-code"></pre><ul id="toy-tests"></ul><button type="button" class="btn" id="toy-add">Add the missing test</button></div></section>
-<section class="band red split"><div><h2>Get tested</h2><p>You need 64-bit Windows, git, <a href="https://github.com/anomalyco/blood/blob/v0.0.26/docs/windows-bootstrap.md#install-it">Blood 0.0.26</a>, LLVM and Visual Studio's C++ tools. The <a href="{GITHUB}#quick-start">README</a> walks you through it.</p></div>
-<pre><code>git clone {GITHUB}.git
-cd blood-panel
-blood build strays.main -o strays.exe
-.\\strays.exe C:\\path\\to\\your\\repo</code></pre></section>
+<section class="band red split"><div><h2>Get tested</h2><p>You need 64-bit Windows and git. <a href="{GITHUB}/releases/latest">Download the zip</a>, unpack it and open PowerShell there. Prefer to build the tools yourself? The <a href="{GITHUB}#build-them-yourself">README</a> walks you through it.</p></div>
+<pre><code>.\\strays.exe C:\\path\\to\\your\\repo</code></pre></section>
 <section class="band split"><div><h2>Bedside manner</h2><ul class="plain"><li><b>Look, don't touch.</b> Nothing you check gets edited or deleted. For the four repo checkers, my tests prove it by comparing every file before and after.</li>
 <li><b>Made for machines.</b> One line of JSON, and an exit code: 0 clean, 1 findings, 2 could not check.</li>
 <li><b>Works offline.</b> No tool touches the network or lets git download anything.</li>

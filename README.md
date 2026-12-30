@@ -31,17 +31,15 @@ rack of test tubes to click on.
 
 ## Quick start
 
-You need 64-bit Windows and [git](https://git-scm.com), and to build the tools:
+You need 64-bit Windows and [git](https://git-scm.com).
 
-1. **Blood 0.0.26.** Follow its [Windows
-   guide](https://github.com/anomalyco/blood/blob/v0.0.26/docs/windows-bootstrap.md#install-it).
-2. **LLVM** with Clang 16 or newer, on `PATH`.
-3. **Visual Studio Build Tools** with the C++ desktop workload and a Windows SDK.
+Download the zip from the [latest release](https://github.com/byvfx/blood-panel/releases/latest) and unpack it. The
+programs aren't signed, so Windows may warn you about them. If you'd rather not run a stranger's programs, I get it:
+[build them yourself](#build-them-yourself).
 
-Then clone this repo, build one tool and point it at a repo of your own. `strays` is a good first pick:
+Then open PowerShell in that folder and point a tool at a repo of your own. `strays` is a good first pick:
 
 ```powershell
-blood build strays.main -o strays.exe
 .\strays.exe C:\path\to\your\repo
 ```
 
@@ -55,6 +53,24 @@ That's handy for scripts and hard on the eyes. For a table, let PowerShell read 
 
 ```powershell
 (.\strays.exe C:\path\to\your\repo | ConvertFrom-Json).findings | Format-Table code, path, message
+```
+
+If a program complains about a missing `VCRUNTIME140.dll`, install the [Microsoft Visual C++
+Redistributable](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist) for x64.
+
+## Build them yourself
+
+You need three things:
+
+1. **Blood 0.0.26.** Follow its [Windows
+   guide](https://github.com/anomalyco/blood/blob/v0.0.26/docs/windows-bootstrap.md#install-it).
+2. **LLVM** with Clang 16 or newer, on `PATH`.
+3. **Visual Studio Build Tools** with the C++ desktop workload and a Windows SDK.
+
+Then clone this repo and build a tool:
+
+```powershell
+blood build strays.main -o strays.exe
 ```
 
 Want all six? `pwsh tools/check.ps1` runs every test and builds them into `dist`. It takes about a minute, and also
@@ -93,7 +109,7 @@ The four repo checkers use the current folder's repo unless you name another one
 | `exr_fixtures` | Builds small EXR files for tests |
 | `framegaps` | The frame finder, and the easiest code to start reading |
 | `docs` | The guides, and the test with AI models |
-| `tools` | Scripts that check everything, and the [docs site](tools/site/README.md) |
+| `tools` | Scripts that check everything and pack a release, and the [docs site](tools/site/README.md) |
 
 Ideas for more, and what I learned, are in [IDEAS.md](IDEAS.md).
 
