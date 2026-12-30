@@ -8,8 +8,9 @@ pub struct Sequence {
     pub frames: Vec<u64>,
 }
 
+/// The frames from `first` to `last`, both included.
 @derive(Copy, Eq, Show)
-pub struct Gap { pub first: u64, pub last: u64 }
+pub struct Span { pub first: u64, pub last: u64 }
 
 @derive(Eq, Ord, Show)
 pub struct Frame { pub sequence: str, pub number: u64 }
@@ -42,11 +43,35 @@ pub fn sequences(names: Vec<str>) -> Vec<Sequence> {
     found
 }
 
-/// Missing ranges between the first and last frame. `frames` must be sorted.
-pub fn gaps(frames: Vec<u64>) -> Vec<Gap> {
-    let found: Vec<Gap> = []
-    for i in 1..std.num.max(frames.len(), 1) {
-        if frames[i] - frames[i - 1] > 1 { found.push(Gap { first: frames[i - 1] + 1, last: frames[i] - 1 }) }
+/// The missing frames, as spans: those of `range`, or without one those between the first and last frame. `frames` must
+/// be sorted and not empty.
+pub fn gaps(frames: Vec<u64>, range: Option<Span>) -> Vec<Span> {
+    let whole = range ?? Span { first: frames[0], last: frames[frames.len() - 1] }
+    let found: Vec<Span> = []
+    let next = whole.first
+    for f in frames {
+        if f < next { continue }
+        if f > whole.last { break }
+        if f > next { found.push(Span { first: next, last: f - 1 }) }
+        // There may be no number after the last one.
+        if f == whole.last { return found }
+        next = f + 1
     }
+    found.push(Span { first: next, last: whole.last })
     found
+}
+
+/// How many frames the spans hold.
+pub fn count(spans: Vec<Span>) -> u64 {
+    let total = 0
+    for s in spans { total += s.last - s.first + 1 }
+    total
+}
+
+/// Reads a range such as `1001-1040`.
+pub fn range_of(text: str) -> Option<Span> {
+    let pair = std.text.split_once(text, "-") catch { NotFound { .. } => return .None }
+    let first = std.num.parse_u64(pair.before) catch { std.Malformed { .. } => return .None, std.Overflow {} => return .None }
+    let last = std.num.parse_u64(pair.after) catch { std.Malformed { .. } => return .None, std.Overflow {} => return .None }
+    if first > last { .None } else { .Some(Span { first: first, last: last }) }
 }

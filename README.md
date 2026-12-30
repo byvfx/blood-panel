@@ -94,7 +94,7 @@ docdrift --skip "docs/archive/*" --command mytool=.\mytool.exe
 branchsweep --days 30
 mutant --test "cargo test" --build "cargo check" --only "src/parse.rs"
 exrpeek --summary renders\shot010
-framegaps renders\shot010
+framegaps --text --range 1001-1040 renders\shot010
 ```
 
 The four repo checkers use the current folder's repo unless you name another one.

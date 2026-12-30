@@ -1,4 +1,4 @@
-"""Checks strays, docdrift, branchsweep and mutant on real repos made for the purpose.
+"""Checks strays, docdrift, branchsweep and mutant on real repos, and framegaps on real folders, all made for the purpose.
 
     python tools/verify_upkeep.py FOLDER_WITH_THE_EXES
 
@@ -252,15 +252,47 @@ def mutant(base):
     check("mutant refuses copies in the repo when it checks a subfolder", code == 2 and "inside the repo" in err, (code, err))
 
 
+def framegaps(base):
+    def frames(name, first, last, missing=()):
+        put(base, {f"{name}.{i}.exr": "" for i in range(first, last + 1) if i not in missing})
+        return base / name.split("/")[0]
+
+    def ask(*args, stdin=None):
+        p = subprocess.run([str(EXES / "framegaps.exe"), *map(str, args)], cwd=base, input=stdin, capture_output=True, text=True, encoding="utf-8")
+        return p.returncode, p.stdout
+
+    holes = [*range(1005, 1011), 1023, *range(1030, 1037)]
+    shot = frames("shot é/beauty", 1001, 1040, holes)
+    early = frames("early/beauty", 1005, 1035)
+    before = fingerprint(base)
+    code, out = ask(shot)
+    want = [{"first": 1005, "last": 1010}, {"first": 1023, "last": 1023}, {"first": 1030, "last": 1036}]
+    check("framegaps finds ranges and single frames", code == 1 and json.loads(out)["sequences"][0]["missing"] == want, (code, out))
+    code, out = ask("--text", shot)
+    check("framegaps --text is readable", code == 1 and out.endswith("beauty.#.exr  1001-1040  missing 14: 1005-1010, 1023, 1030-1036\n"), (code, out))
+    code, out = ask("--text", "--each", shot)
+    check("framegaps --each lists every frame", code == 1 and out.endswith("missing 14: " + ", ".join(map(str, holes)) + "\n"), (code, out))
+    code, out = ask("--text", early)
+    check("framegaps finds no gaps in a render that stopped early", code == 0 and out.endswith("1005-1035  no gaps\n"), (code, out))
+    code, out = ask("--text", "--range", "1001-1040", early)
+    check("framegaps --range finds what is missing at both ends", code == 1 and out.endswith("1005-1035  missing 9: 1001-1004, 1036-1040\n"), (code, out))
+    code, out = ask("--text", stdin="a.1.exr\na.3.exr\n")
+    check("framegaps reads names from a pipe", code == 1 and out == "a.#.exr  1-3  missing 1: 2\n", (code, out))
+    for args in (["--each"], ["--range", "1040-1001"], ["--range", "1001"]):
+        code, out = ask(*args, shot)
+        check(f"framegaps refuses {' '.join(args)}", code == 2 and not out, (code, out))
+    check("framegaps left the folders untouched", fingerprint(base) == before)
+
+
 def main():
     base = pathlib.Path(tempfile.mkdtemp(prefix="verify-upkeep-")).resolve()
     try:
         folders = []
-        for part in (strays, docdrift, branchsweep, mutant):
+        for part in (strays, docdrift, branchsweep, mutant, framegaps):
             folder = base / part.__name__
             folder.mkdir()
             folders.append((part, folder))
-        with ThreadPoolExecutor(4) as pool:
+        with ThreadPoolExecutor(5) as pool:
             for job in [pool.submit(part, folder) for part, folder in folders]:
                 job.result()
         outside = base / "nothing"

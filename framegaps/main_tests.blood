@@ -13,16 +13,16 @@ test "reads the frame number" {
 
 test "reports single frames and ranges, for each sequence" {
     let names: Vec<str> = ["b.1003.exr", "a.1.png", "b.1001.exr", "b.1007.exr", " a.2.png\r", "readme.md", "b.1003.exr"]
-    let json = report_json(sequences(names))
+    let json = report_json(sequences(names), .None)
     let a = "{\"name\":\"a.#.png\",\"first\":1,\"last\":2,\"frames\":2,\"missing\":[]}"
     let b = "{\"name\":\"b.#.exr\",\"first\":1001,\"last\":1007,\"frames\":3,\"missing\":[{\"first\":1002,\"last\":1002},{\"first\":1004,\"last\":1006}]}"
     assert json == "{\"schema\":\"framegaps/1\",\"clean\":false,\"sequences\":[$a,$b]}\n"
-    assert report_json(sequences(["a.1.png", "a.2.png"])).contains("\"clean\":true")
+    assert report_json(sequences(["a.1.png", "a.2.png"]), .None).contains("\"clean\":true")
 }
 
 test "the largest frame number is no problem" {
     let names: Vec<str> = ["a.18446744073709551615.exr", "a.18446744073709551615.exr", "a.18446744073709551613.exr"]
-    assert gaps(sequences(names)[0].frames) == [Gap { first: 18_446_744_073_709_551_614, last: 18_446_744_073_709_551_614 }]
+    assert gaps(sequences(names)[0].frames, .None) == [Span { first: 18_446_744_073_709_551_614, last: 18_446_744_073_709_551_614 }]
 }
 
 test "dropping any inner frame leaves exactly one gap" (seed: u64, mut random: std.Tape) {
@@ -34,7 +34,75 @@ test "dropping any inner frame leaves exactly one gap" (seed: u64, mut random: s
     }
     let found = sequences(names)
     assert found.len() == 1
-    assert gaps(found[0].frames) == [Gap { first: 1001 + dropped, last: 1001 + dropped }]
+    assert gaps(found[0].frames, .None) == [Span { first: 1001 + dropped, last: 1001 + dropped }]
+}
+
+/// File names for the frames from `first` to `last`, except those in `missing`.
+priv fn frames_without(first: u64, last: u64, missing: Vec<u64>) -> Vec<str> {
+    ["beauty.$i.exr" for i in first..last + 1 if !missing.contains(i)]
+}
+
+test "reports several ranges and a single frame in one sequence" {
+    let missing: Vec<u64> = [1005, 1006, 1007, 1008, 1009, 1010, 1023, 1030, 1031, 1032, 1033, 1034, 1035, 1036]
+    let found = sequences(frames_without(1001, 1040, missing))
+    assert gaps(found[0].frames, .None) == [Span { first: 1005, last: 1010 }, Span { first: 1023, last: 1023 }, Span { first: 1030, last: 1036 }]
+    assert report_text(found, .None, false) == "beauty.#.exr  1001-1040  missing 14: 1005-1010, 1023, 1030-1036\n"
+    let all = "1005, 1006, 1007, 1008, 1009, 1010, 1023, 1030, 1031, 1032, 1033, 1034, 1035, 1036"
+    assert report_text(found, .None, true) == "beauty.#.exr  1001-1040  missing 14: $all\n"
+}
+
+test "finds any set of missing frames, with and without a range" (seed: u64, mut random: std.Tape) {
+    for _ in 0..50 {
+        let length = random.pick(80) + 1
+        // From hardly any missing to nearly all.
+        let odds = random.pick(9) + 1
+        let present: Vec<u64> = []
+        for i in 0..length { if random.pick(10) >= odds { present.push(1001 + i) } }
+        if present.is_empty() { present.push(1001) }
+        let frames = sequences(["a.$f.exr" for f in present])[0].frames.clone()
+        assert same_as_counting(present, Span { first: present[0], last: present[present.len() - 1] }, gaps(frames, .None))
+        let from = 990 + random.pick(60)
+        let range = Span { first: from, last: from + random.pick(60) }
+        assert same_as_counting(present, range, gaps(frames, .Some(range)))
+    }
+}
+
+/// Compares `found` with the simple way: asking for every frame in `whole` whether it is there.
+priv fn same_as_counting(present: Vec<u64>, whole: Span, found: Vec<Span>) -> bool {
+    let missing = [f for f in whole.first..whole.last + 1 if !present.contains(f)]
+    let listed: Vec<u64> = []
+    for s in found { for f in s.first..s.last + 1 { listed.push(f) } }
+    // Two gaps that touch should have been one.
+    for i in 1..std.num.max(found.len(), 1) { if found[i].first <= found[i - 1].last + 1 { return false } }
+    listed == missing && count(found) == missing.len()
+}
+
+test "a range shows what is missing at either end" {
+    let found = sequences(frames_without(1005, 1035, [1020]))
+    assert report_text(found, .None, false) == "beauty.#.exr  1005-1035  missing 1: 1020\n"
+    let shot = range_of("1001-1040")
+    assert report_text(found, shot, false) == "beauty.#.exr  1005-1035  missing 10: 1001-1004, 1020, 1036-1040\n"
+    assert report_json(found, shot).starts_with("{\"schema\":\"framegaps/1\",\"clean\":false,\"range\":{\"first\":1001,\"last\":1040},")
+    // Frames outside the range don't matter, and neither do gaps there.
+    assert report_text(found, range_of("1021-1030"), false) == "beauty.#.exr  1005-1035  no gaps\n"
+    assert gaps(found[0].frames, range_of("2000-2001")) == [Span { first: 2000, last: 2001 }]
+    assert gaps(found[0].frames, range_of("1-2")) == [Span { first: 1, last: 2 }]
+    assert gaps([std.u64.MAX], .Some(Span { first: 0, last: std.u64.MAX })) == [Span { first: 0, last: std.u64.MAX - 1 }]
+}
+
+test "reads a range, and refuses what isn't one" {
+    assert range_of("1001-1040") == .Some(Span { first: 1001, last: 1040 })
+    assert range_of("7-7") == .Some(Span { first: 7, last: 7 })
+    for text in ["", "-", "1001", "1001-", "-1040", "1040-1001", "1-2-3", "a-b", "1001 - 1040", "1-18446744073709551616"] { assert range_of(text) is .None }
+}
+
+test "a stray number doesn't make the list of frames endless" {
+    let line = report_text(sequences(["a.1.exr", "a.3.exr", "a.20261230.exr"]), .None, true)
+    assert line == "a.#.exr  1-20261230  missing 20261227: 2, 4-20261229\n"
+    let listed = report_text(sequences(["a.1.exr", "a.1002.exr"]), .None, true)
+    assert listed.contains(", 1000, 1001\n")
+    assert report_text(sequences(["a.1.exr", "a.1003.exr"]), .None, true).ends_with("missing 1001: 2-1002\n")
+    assert report_text(sequences(["a.5.exr"]), .None, false) == "a.#.exr  5  no gaps\n"
 }
 
 test "checks folders, and doesn't call an empty one complete" {
@@ -43,15 +111,25 @@ test "checks folders, and doesn't call an empty one complete" {
         std.sys.Fs.create_dir("/gap")?
         std.sys.Fs.create_dir("/empty")?
         for name in ["/full/a.1.exr", "/full/a.2.exr", "/gap/a.1.exr", "/gap/a.3.exr"] { std.sys.write_text(name, "")? }
-        assert run(Args { folders: ["/full"] })? == 0
-        assert run(Args { folders: ["/full", "/gap"] })? == 1
+        assert run(Args { text: false, each: false, range: .None, folders: ["/full"] })? == 0
+        assert run(Args { text: false, each: false, range: .None, folders: ["/full", "/gap"] })? == 1
         assert std.sys.Stdio.Capture.stdout_text()?.contains("\"name\":\"/gap/a.#.exr\"")
-        assert run(Args { folders: ["/empty"] })? == 2
-        let stopped = try { run(Args { folders: ["/none"] })?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        assert run(Args { text: false, each: false, range: .None, folders: ["/empty"] })? == 2
+        assert run(Args { text: true, each: false, range: .None, folders: ["/full"] })? == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("/full/a.#.exr  1-2  no gaps\n")
+        assert run(Args { text: true, each: true, range: .Some("1-3"), folders: ["/full"] })? == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("/full/a.#.exr  1-2  missing 1: 3\n")
+        let before = std.sys.Stdio.Capture.stdout_text()?
+        assert run(Args { text: false, each: true, range: .None, folders: ["/full"] })? == 2
+        assert run(Args { text: false, each: false, range: .Some("3-1"), folders: ["/full"] })? == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == before
+        let stopped = try { run(Args { text: false, each: false, range: .None, folders: ["/none"] })?; false } catch { std.sys.IoError { .. } => true, _ => ? }
         assert stopped
     }
 }
 
 test "reads its command line" {
     assert cli.parse<Args>(["a", "b c"])?.folders == ["a", "b c"]
+    let args = cli.parse<Args>(["--text", "--each", "--range", "1-9", "a"])?
+    assert args.text && args.each && args.range == .Some("1-9") && args.folders == ["a"]
 }

@@ -2,8 +2,14 @@ namespace framegaps
 
 /// Finds missing frames in image sequences.
 @derive(cli.Command)
-@cli.Command(name: "framegaps", version: "0.1.0", after_help: "Without a folder it reads file names from standard input, one per line. It goes by names such as\nbeauty.1001.exr and beauty_1001.exr, and never opens the files. It can't know about frames missing\nbefore the first or after the last one, so compare those two with the shot's range.\n\nExit codes: 0 no gaps, 1 frames are missing, 2 could not check, or no frames found.\n\nExamples:\n  framegaps renders/shot010\n  git ls-files | framegaps\n")
+@cli.Command(name: "framegaps", version: "0.1.0", after_help: "Without a folder it reads file names from standard input, one per line. It goes by names such as\nbeauty.1001.exr and beauty_1001.exr, and never opens the files. Without --range it can't know about\nframes missing before the first or after the last one. With it, every sequence is checked against\nthat range, and frames outside it are left alone.\n\nExit codes: 0 no gaps, 1 frames are missing, 2 could not check, or no frames found.\n\nExamples:\n  framegaps renders/shot010\n  framegaps --text --range 1001-1040 renders/shot010\n  git ls-files | framegaps\n")
 pub struct Args {
+    @cli.Command(help: "Print a line for each sequence instead of JSON")
+    text: bool,
+    @cli.Command(help: "With --text, list every missing frame. Gaps of over 1000 frames stay ranges")
+    each: bool,
+    @cli.Command(help: "The frames each sequence should have, such as 1001-1040", value_name: "FIRST-LAST")
+    range: Option<str>,
     @cli.Command(positional: true, help: "Folders to check, without their subfolders", value_name: "FOLDER")
     folders: Vec<str>,
 }
@@ -25,6 +31,18 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if args.each && !args.text {
+        std.sys.Stdio.eprintln("framegaps: --each needs --text")
+        return 2
+    }
+    let range: Option<Span> = .None
+    if args.range is .Some(r) {
+        range = range_of(r)
+        if range is .None {
+            std.sys.Stdio.eprintln("framegaps: --range takes the first and last frame, such as 1001-1040, not $r")
+            return 2
+        }
+    }
     let names: Vec<str> = []
     for folder in args.folders {
         for e in std.sys.Fs.list(folder)? { if e.kind != .Dir { names.push(std.path.join(folder, e.name)) } }
@@ -42,19 +60,53 @@ pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
         std.sys.Stdio.eprintln("framegaps: no names with a frame number, such as beauty.1001.exr")
         return 2
     }
-    std.sys.Stdio.write_out(report_json(found))?
-    for s in found { if !gaps(s.frames).is_empty() { return 1 } }
-    0
+    std.sys.Stdio.write_out(if args.text { report_text(found, range, args.each) } else { report_json(found, range) })?
+    if is_clean(found, range) { 0 } else { 1 }
+}
+
+priv fn is_clean(found: Vec<Sequence>, range: Option<Span>) -> bool {
+    for s in found { if !gaps(s.frames, range).is_empty() { return false } }
+    true
+}
+
+/// One line for each sequence: its name, first and last frame, and what is missing.
+pub fn report_text(found: Vec<Sequence>, range: Option<Span>, each: bool) -> str {
+    let out = ""
+    for s in found {
+        let missing = gaps(s.frames, range)
+        let has = Span { first: s.frames[0], last: s.frames[s.frames.len() - 1] }
+        out.push("${s.name}  ${span_text(has)}  ")
+        if missing.is_empty() {
+            out.push("no gaps\n")
+        } else {
+            let parts = [if each { each_text(m) } else { span_text(m) } for m in missing]
+            out.push("missing ${count(missing)}: ${std.text.join(parts, ", ")}\n")
+        }
+    }
+    out
+}
+
+priv fn span_text(s: Span) -> str { if s.first == s.last { "${s.first}" } else { "${s.first}-${s.last}" } }
+
+/// Every frame, unless one stray number, such as a date, would make that endless.
+priv fn each_text(s: Span) -> str {
+    if s.last - s.first >= 1000 { return span_text(s) }
+    std.text.join(["${s.first + i}" for i in 0..s.last - s.first + 1], ", ")
 }
 
 /// One JSON object on one line.
-pub fn report_json(found: Vec<Sequence>) -> str {
-    let clean = true
-    for s in found { if !gaps(s.frames).is_empty() { clean = false } }
+pub fn report_json(found: Vec<Sequence>, range: Option<Span>) -> str {
     let w = std.json.Writer.new()
     w.begin_object()
     w.field_str("schema", "framegaps/1")
-    w.field_bool("clean", clean)
+    w.field_bool("clean", is_clean(found, range))
+    if range is .Some(r) {
+        w.key("range")
+        w.begin_object()
+        w.field_u64("first", r.first)
+        w.field_u64("last", r.last)
+        w.end_object()
+    }
     w.key("sequences")
     w.begin_array()
     for s in found {
@@ -65,7 +117,7 @@ pub fn report_json(found: Vec<Sequence>) -> str {
         w.field_u64("frames", s.frames.len())
         w.key("missing")
         w.begin_array()
-        for g in gaps(s.frames) {
+        for g in gaps(s.frames, range) {
             w.begin_object()
             w.field_u64("first", g.first)
             w.field_u64("last", g.last)

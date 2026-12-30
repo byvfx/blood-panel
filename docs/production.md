@@ -116,8 +116,8 @@ If you're writing a script, go by `code`. That stays the same, while I may rewor
 | `branchsweep` | `merged_branch`, `gone_branch`, `old_branch`, `merged_worktree`, `missing_worktree`, `old_stash` |
 | `mutant` | `survived` |
 
-`framegaps` prints one object with a list of `sequences`. `exrpeek` prints one object for each file, and
-`exrpeek --schema` prints a JSON Schema for it:
+`framegaps` prints one object with a list of `sequences`, or a readable line for each with `--text`. `exrpeek`
+prints one object for each file, and `exrpeek --schema` prints a JSON Schema for it:
 
 | Field | Meaning |
 |---|---|
@@ -171,8 +171,19 @@ windows, timecodes and custom attributes when it groups files.
 ### framegaps
 
 It goes by file names alone. If a render stopped early, it can't tell, because it doesn't know where the shot should
-end. So compare `first` and `last` with the shot's range. An empty file also counts as a frame, but `exrpeek` will catch
-those.
+end. So give it the shot's range:
+
+```text
+> framegaps --text --range 1001-1040 renders
+renders/beauty.#.exr  1005-1035  missing 10: 1001-1004, 1023, 1036-1040
+```
+
+Without `--range`, the same folder has just frame 1023 missing. Add `--each` to get every missing frame by number
+instead of ranges.
+
+- The range goes for every sequence in the folder. If some have another range, check those on their own.
+- If you render every second frame on purpose, it calls the ones in between missing.
+- An empty file counts as a frame, but `exrpeek` will catch those.
 
 ## Move to a newer Blood
 

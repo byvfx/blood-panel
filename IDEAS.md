@@ -7,7 +7,7 @@ Written 2026-12-28 against Blood v0.0.26. Sizes are relative to each other: S, M
 ### 1. `framegaps`: missing-frame finder (S, first version done)
 Reads a folder or a list of names and reports the missing frames of each sequence.
 - **Tests Blood on:** basic syntax, error handling, property tests, and the edit-and-test loop.
-- **Next:** an expected range, such as `--range 1001-1100`, and empty files.
+- **Next:** renders of every second frame, and empty files.
 
 ### 2. `publish-gate`: prove an approval rule (S, done)
 An AI agent changes some work and a person releases it. The rule: every change has a checkpoint, and nothing is published
