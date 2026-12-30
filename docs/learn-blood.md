@@ -37,9 +37,11 @@ Working with a coding agent? It hasn't seen Blood in its training yet, so have i
 3. [`strays`](../strays/main.blood) and [`upkeep/git.blood`](../upkeep/git.blood): running another program, and faking
    it in tests.
 4. [`exr/parse.blood`](../exr/parse.blood): reading a binary format from files that may be damaged.
-5. [`mutant/runner.blood`](../mutant/runner.blood): work in parallel. Save this one for last.
+5. [`publish_gate/gate.blood`](../publish_gate/gate.blood) and its [tests](../publish_gate/gate_tests.blood): a small rule
+   and a proof that it holds.
+6. [`mutant/runner.blood`](../mutant/runner.blood): work in parallel. Save this one for last.
 
-## Five ideas that make Blood different
+## Six ideas that make Blood different
 
 **1. A function says what it needs.** This one can use git and nothing else from outside:
 
@@ -75,6 +77,27 @@ a fallback, and `catch` handles it. Forget one and your code doesn't compile.
 **5. Tests can make up their own input.** A test with a `random` parameter runs many times and shrinks a failure to a
 small example. See "dropping any inner frame leaves exactly one gap" in
 [`framegaps/main_tests.blood`](../framegaps/main_tests.blood).
+
+**6. Tests can try everything.** Blood's `verify` package walks through every order of events, not just the ones you
+thought of. [`publish_gate`](../publish_gate/gate.blood) decides when an AI agent's work may be published: only after a
+person approved exactly that version. Here's the core of it:
+
+```rust
+pub fn Gate.approve(mut g: Gate, by: Who, version: u32) fails { Refused } {
+    if by != .Person { fail Refused.NotAPerson }
+    if version != g.version { fail Refused.Outdated }
+    g.approved = .Some(version)
+}
+```
+
+Why does it ask for the version? Suppose the agent makes an edit while you're still reading. If the button simply
+approved whatever is there now, `verify` finds the hole and prints the shortest way through it:
+
+```text
+Checkpoint, Read, Edit, Approve, Publish
+```
+
+With the check in place there's no way through, in any of the 3,270 situations you can reach with up to five edits.
 
 ## Make your first change
 

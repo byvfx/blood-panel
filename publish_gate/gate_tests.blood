@@ -1,0 +1,156 @@
+namespace publish_gate
+
+// The proof tries every order of events up to a number of edits. Each step calls the real gate, and
+// `World` keeps its own record of what happened, so the gate can't vouch for itself.
+
+const MAX_EDITS: u32 = 5
+
+/// A set of versions, one bit each.
+@derive(Copy, Eq, Hash, Show)
+struct Versions { bits: u32 }
+
+fn Versions.has(v: Versions, n: u32) -> bool { v.bits & (1u32 << n) != 0 }
+fn Versions.with(v: Versions, n: u32) -> Versions { Versions { bits: v.bits | (1u32 << n) } }
+fn Versions.all_in(v: Versions, other: Versions) -> bool { v.bits & other.bits == v.bits }
+
+@derive(Copy, Eq, Hash, Show)
+struct World {
+    gate: Gate,
+    /// The version that exists now.
+    draft: u32,
+    /// The version the person looked at last.
+    read: Option<u32>,
+    stored: Versions,
+    replaced: Versions,
+    approved: Versions,
+    published: Versions,
+}
+
+@derive(Copy, Eq, Show)
+enum Event { Checkpoint, Edit, Read, Approve, AgentApproves, Publish }
+
+/// Mistakes that a gate, or the program around it, could make.
+@derive(Copy, Eq, Show)
+enum Bug { SkipsCheckpoint, SkipsApproval, TrustsAgent, ApprovesWhatIsThereNow, KeepsOldApproval, NeverPublishes }
+
+@derive(Copy)
+struct Rule { bug: Option<Bug> }
+
+fn Rule.has(r: Rule, bug: Bug) -> bool { r.bug == .Some(bug) }
+
+fn Rule.may_publish(r: Rule, w: World) -> bool {
+    if r.has(.NeverPublishes) { return false }
+    if r.has(.SkipsApproval) { return true }
+    published(w.gate) == "ok"
+}
+
+fn Rule.edit(r: Rule, mut w: World) fails { Refused } {
+    let had_approval = Rule.may_publish(r, w)
+    if r.has(.SkipsCheckpoint) { w.gate.checkpoint() }
+    w.gate.edit()?
+    if r.has(.KeepsOldApproval) && had_approval { w.gate.approve(.Person, w.gate.version())? }
+    w.replaced = w.replaced.with(w.draft)
+    w.draft += 1
+}
+
+fn Rule.approve(r: Rule, mut w: World, by: Who, read: u32) fails { Refused } {
+    let who: Who = if r.has(.TrustsAgent) { .Person } else { by }
+    w.gate.approve(who, if r.has(.ApprovesWhatIsThereNow) { w.gate.version() } else { read })?
+    if by == .Person { w.approved = w.approved.with(read) }
+}
+
+fn Rule.happen(r: Rule, mut w: World, e: Event) fails { Refused } {
+    match e {
+        .Checkpoint => {
+            w.gate.checkpoint()
+            w.stored = w.stored.with(w.draft)
+        },
+        .Edit => r.edit(mut w)?,
+        .Read => w.read = .Some(w.draft),
+        .Approve => if w.read is .Some(read) { r.approve(mut w, .Person, read)? },
+        .AgentApproves => r.approve(mut w, .Agent, w.draft)?,
+        .Publish => if r.may_publish(w) { w.published = w.published.with(w.draft) },
+    }
+}
+
+impl verify.Model<World, Event> for Rule {
+    fn init(m: Rule, mut out: Vec<World>) {
+        let none = Versions { bits: 0 }
+        out.push(World { gate: Gate.new(), draft: 0, read: .None, stored: none, replaced: none, approved: none, published: none })
+    }
+
+    fn actions(m: Rule, w: World, mut out: Vec<Event>) {
+        out.push(.Checkpoint)
+        if w.draft < MAX_EDITS { out.push(.Edit) }
+        out.push(.Read)
+        if w.read is .Some(_) { out.push(.Approve) }
+        out.push(.AgentApproves)
+        out.push(.Publish)
+    }
+
+    /// An event that the gate refuses leaves the world as it was.
+    fn step(m: Rule, w: World, e: Event) -> Option<World> {
+        let next = w
+        let answer = try { m.happen(mut next, e)?; "ok" } catch { why => "$why" }
+        .Some(if answer == "ok" { next } else { w })
+    }
+
+    fn check(m: Rule, w: World, mut broken: Vec<verify.FailureId>) {
+        if !w.published.all_in(w.approved) { broken.push(verify.FailureId.invariant("publish", .Custom("nobody approved it"))) }
+        if !w.replaced.all_in(w.stored) { broken.push(verify.FailureId.invariant("edit", .Custom("no way back"))) }
+        // Without this one, a gate that always says no would pass.
+        if w.approved.has(w.draft) && !m.may_publish(w) { broken.push(verify.FailureId.invariant("publish", .Custom("refused approved work"))) }
+    }
+}
+
+impl verify.Named<Event> for Rule {
+    fn action_name(m: Rule, e: Event) -> str { "$e" }
+}
+
+fn explored(bug: Option<Bug>) -> verify.Explored<World, Event, verify.Exact<Rule, World>> {
+    verify.spec<Rule, World, Event>(Rule { bug }).try_explore(.{ name: "publish_gate" })
+}
+
+/// The shortest way to break the rule with this bug planted, and what went wrong.
+fn way_around(bug: Bug) -> str {
+    match explored(.Some(bug)).verdict {
+        .Violated { id, witness: .Trace { steps, .. }, .. } => {
+            let text = ""
+            for e in steps { text.push("$e, ".strip_prefix("Event.") ?? "$e, ") }
+            "$text${id.op}: ${id.kind.text()}"
+        },
+        _ => "no way found",
+    }
+}
+
+test "no order of events gets around the rule" {
+    let found = explored(.None)
+    found.verdict.assert_proved()
+    // The docs give these numbers.
+    assert found.space.states_len() == 3270 && found.space.generated_edges() == 17422
+}
+
+test "every planted bug is found, with the shortest way to it" {
+    assert way_around(.SkipsCheckpoint) == "Edit, edit: custom:no way back"
+    assert way_around(.SkipsApproval) == "Publish, publish: custom:nobody approved it"
+    assert way_around(.TrustsAgent) == "AgentApproves, Publish, publish: custom:nobody approved it"
+    assert way_around(.ApprovesWhatIsThereNow) == "Checkpoint, Read, Edit, Approve, Publish, publish: custom:nobody approved it"
+    assert way_around(.KeepsOldApproval) == "Checkpoint, Read, Approve, Edit, Publish, publish: custom:nobody approved it"
+    assert way_around(.NeverPublishes) == "Read, Approve, publish: custom:refused approved work"
+}
+
+fn edited(mut g: Gate) -> str { try { g.edit()?; "ok" } catch { why => "$why" } }
+fn approved(mut g: Gate, by: Who, version: u32) -> str { try { g.approve(by, version)?; "ok" } catch { why => "$why" } }
+fn published(g: Gate) -> str { try { g.publish()?; "ok" } catch { why => "$why" } }
+
+test "the gate says why it refuses" {
+    let g = Gate.new()
+    assert edited(mut g) == "Refused.NoCheckpoint"
+    assert published(g) == "Refused.NotApproved"
+    assert approved(mut g, .Agent, 0) == "Refused.NotAPerson"
+    g.checkpoint()
+    assert edited(mut g) == "ok"
+    assert approved(mut g, .Person, 0) == "Refused.Outdated"
+    assert approved(mut g, .Person, g.version()) == "ok"
+    assert published(g) == "ok"
+}

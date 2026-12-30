@@ -9,12 +9,14 @@ Reads a folder or a list of names and reports the missing frames of each sequenc
 - **Tests Blood on:** basic syntax, error handling, property tests, and the edit-and-test loop.
 - **Next:** an expected range, such as `--range 1001-1100`, and empty files.
 
-### 2. `publish-gate`: prove an approval rule (S)
-Model "every mutation has a checkpoint, every publish has a person" as a small state machine. Blood's `verify` package
-checks every reachable state and shows the steps to any state that breaks the rule.
+### 2. `publish-gate`: prove an approval rule (S, done)
+An AI agent changes some work and a person releases it. The rule: every change has a checkpoint, and nothing is published
+unless a person approved exactly that version. The code is in [`publish_gate`](publish_gate/gate.blood), and its
+[tests](publish_gate/gate_tests.blood) try every order of events.
 - **Tests Blood on:** model checking, its most unusual feature for this kind of work.
-- **Done when:** the rule is proved, and removing the approval step on purpose produces a counterexample.
-- **Limit:** it proves the model, not the real code.
+- **Result:** the rule holds in all 3,270 situations you can reach with up to five edits. Six planted bugs each gave the
+  shortest way around it.
+- **Limit:** it proves the gate, not the program around it. That program has to ask the gate every time.
 
 ### 3. `houdini-dll`: a Blood function inside Houdini (M)
 Build a DLL with `--emit cdylib` and call it on point positions from a Python SOP through `ctypes`. Start with noise
@@ -94,6 +96,16 @@ From the repo checkers, 2026-12-29:
 - A command that times out on Windows raises an `IoError` of kind `.TimedOut` instead of setting `timed_out`.
 - In-memory files use Unix paths, so my tests happily passed while both of these were broken. Tests on real folders
   found them.
+
+From `publish_gate`, 2026-12-30:
+
+- A proof can run the real code. Each step of the model calls the gate itself, so there's no second version of the rule
+  that could drift away from it.
+- A counterexample reads like a bug report. Checkpoint, read, edit, approve, publish: the person approved what they had
+  read, but something newer went out.
+- Also prove that the answer is sometimes yes. A gate that refuses everything never breaks a safety rule.
+- Trying all 3,270 situations takes under 3 seconds, compiling included.
+- A package that only one test needs is still downloaded for the whole workspace, even to build something else.
 
 From the review of the repo checkers, about git and Python:
 

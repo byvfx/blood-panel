@@ -1,0 +1,6 @@
+/// `publish_gate`: a small approval rule with a proof in its tests. It is an example, not one of the tools.
+Package {
+    name: "publish_gate"
+    caps: []
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

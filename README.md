@@ -73,6 +73,8 @@ Then clone this repo and build a tool:
 blood build strays.main -o strays.exe
 ```
 
+The first build downloads one package from the Blood project, which only the tests use.
+
 Want all six? `pwsh tools/check.ps1` runs every test and builds them into `dist`. It takes about a minute, and also
 needs PowerShell 7 and Python 3.
 
@@ -108,6 +110,7 @@ The four repo checkers use the current folder's repo unless you name another one
 | `exr` | The OpenEXR header parser behind it: no file access, no dependencies |
 | `exr_fixtures` | Builds small EXR files for tests |
 | `framegaps` | The frame finder, and the easiest code to start reading |
+| `publish_gate` | An approval rule for work done by AI agents, with a proof in its tests. An example, not a tool |
 | `docs` | The guides, and the test with AI models |
 | `tools` | Scripts that check everything and pack a release, and the [docs site](tools/site/README.md) |
 

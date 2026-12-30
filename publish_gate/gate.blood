@@ -1,0 +1,49 @@
+namespace publish_gate
+
+@derive(Copy, Eq, Hash, Show)
+pub enum Who { Agent, Person }
+
+/// Why the gate said no.
+@derive(Copy, Eq, Show)
+pub enum Refused {
+    /// The current version has no checkpoint, so a change would lose it for good.
+    NoCheckpoint,
+    /// Only a person can approve.
+    NotAPerson,
+    /// The work changed after this version was read.
+    Outdated,
+    /// Nobody has approved the current version.
+    NotApproved,
+}
+
+/// Decides what may happen to one piece of work that an agent changes and a person releases.
+/// Every change needs a checkpoint, and only a version that a person approved can be published.
+@derive(Copy, Eq, Hash, Show)
+pub struct Gate { version: u32, saved: bool, approved: Option<u32> }
+
+pub fn Gate.new() -> Gate { Gate { version: 0, saved: false, approved: .None } }
+
+/// The version to show to a person, and to pass to `approve`.
+pub fn Gate.version(g: Gate) -> u32 { g.version }
+
+/// Call this once the current version is safely stored.
+pub fn Gate.checkpoint(mut g: Gate) { g.saved = true }
+
+/// Call this before a change. If it fails, don't make the change.
+pub fn Gate.edit(mut g: Gate) fails { Refused } {
+    if !g.saved { fail Refused.NoCheckpoint }
+    g.version += 1
+    g.saved = false
+}
+
+/// `version` is the one the person read, which may no longer be the current one.
+pub fn Gate.approve(mut g: Gate, by: Who, version: u32) fails { Refused } {
+    if by != .Person { fail Refused.NotAPerson }
+    if version != g.version { fail Refused.Outdated }
+    g.approved = .Some(version)
+}
+
+/// Call this right before publishing. If it fails, don't publish.
+pub fn Gate.publish(g: Gate) fails { Refused } {
+    if g.approved != .Some(g.version) { fail Refused.NotApproved }
+}
