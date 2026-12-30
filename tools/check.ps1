@@ -32,6 +32,12 @@ foreach ($t in $tools) { blood build "$t.main" -o (Join-Path $Out "$t.exe") }
 Write-Host "== try the programs on repos and folders made for the purpose"
 & $Python tools/verify_upkeep.py $Out
 
+Write-Host "== try the Houdini DLL from Python"
+# Not in $Out, because it is an example and doesn't belong in a release.
+New-Item -ItemType Directory -Force target | Out-Null
+blood build houdini_dll --release --emit cdylib -o target/houdini_dll.dll
+& $Python tools/verify_dll.py target/houdini_dll.dll
+
 Write-Host "== check this repo with its own tools"
 & (Join-Path $Out "strays.exe")
 $commands = foreach ($t in $tools) { "--command"; "$t=$(Join-Path $Out "$t.exe")" }

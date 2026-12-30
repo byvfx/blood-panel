@@ -18,11 +18,15 @@ unless a person approved exactly that version. The code is in [`publish_gate`](p
   shortest way around it.
 - **Limit:** it proves the gate, not the program around it. That program has to ask the gate every time.
 
-### 3. `houdini-dll`: a Blood function inside Houdini (M)
-Build a DLL with `--emit cdylib` and call it on point positions from a Python SOP through `ctypes`. Start with noise
-displacement, then nearest-point search.
-- **Tests Blood on:** speed and C interop. Compare the same operation in VEX and Rust.
-- **Risk:** Blood's Windows C ABI checks last passed on an older compiler.
+### 3. `houdini-dll`: a Blood function inside Houdini (M, noise done)
+A DLL built with `--emit cdylib` that moves points with noise. A Python SOP calls it through `ctypes`. The code is in
+[`houdini_dll`](houdini_dll/noise.blood), and the comparison with VEX and Rust is in
+[`tools/houdini`](tools/houdini/compare_in_houdini.py).
+- **Tests Blood on:** speed and C interop.
+- **Result:** it works in Houdini 21 and 22, and gives every bit the same as Rust and VEX. It's about as fast as Rust,
+  and far faster than the same noise written in VEX. VEX's own `noise()` is still quicker once you count copying the
+  points in and out.
+- **Next:** nearest-point search.
 
 ## Good follow-ups
 
@@ -107,6 +111,19 @@ From `publish_gate`, 2026-12-30:
 - I had to prove that the answer is sometimes yes, too. A gate that refuses everything never breaks a safety rule.
 - Trying all 3,270 situations takes under 3 seconds, compiling included.
 - A package that only one test needs is still downloaded for the whole workspace, even to build something else.
+
+From `houdini_dll`, 2026-12-30:
+
+- A slice in Blood is a pointer and a length on the outside, so there's no glue code to write.
+- When something goes wrong inside the DLL, it returns 0 and Houdini lives on. My first version used 0 for success. Oops.
+- Building for processors without AVX2 made it more than five times slower.
+- My first Rust version was three times slower than Blood on scattered points. Rust had kept my `if`s as jumps, and the
+  processor kept guessing wrong. With a hint to stop that, the two were about level. A benchmark between two languages
+  is quickly a benchmark of one `if`.
+- `hou.setMaxThreads(0)` doesn't go back to all cores. It keeps the last limit, and for a while VEX looked 200 times
+  slower than Blood.
+- Houdini hands back the last result if nothing changed, even with `cook(force=True)`. That made VEX look 100 times
+  faster.
 
 From the review of the repo checkers, about git and Python:
 

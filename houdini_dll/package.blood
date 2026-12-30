@@ -1,0 +1,6 @@
+/// `houdini_dll`: moves points with noise, as a DLL that Houdini's Python can call. It is an example, not one of the tools.
+Package {
+    name: "houdini_dll"
+    caps: [.Scheduler]
+    ffi: Ffi { symbols: ["blood_noise_*"] }
+}

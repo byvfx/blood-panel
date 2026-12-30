@@ -1,0 +1,86 @@
+namespace houdini_dll
+
+@derive(Copy, Eq, Show)
+pub struct Vec3 { pub x: f32, pub y: f32, pub z: f32 }
+
+@derive(Copy)
+pub struct Settings {
+    pub amplitude: f32,
+    pub frequency: f32,
+    /// Layers of noise, each twice as fine and half as strong as the one before.
+    pub octaves: u32,
+    pub seed: u32,
+}
+
+/// From here on an `f32` has no digits after the point, so there is no noise to compute.
+priv const TOO_FAR: f32 = 8_388_608.0
+
+/// Points in one piece of work for a thread.
+priv const CHUNK: u64 = 4096
+
+priv fn hash(x: i32, y: i32, z: i32, seed: u32) -> u32 {
+    let h = seed ^ x.to_u32().wrapping_mul(0x8da6b343) ^ y.to_u32().wrapping_mul(0xd8163841) ^ z.to_u32().wrapping_mul(0xcb1ab31f)
+    h = (h ^ (h >> 15)).wrapping_mul(0x2c1b3c6d)
+    h = (h ^ (h >> 12)).wrapping_mul(0x297a2d39)
+    h ^ (h >> 15)
+}
+
+/// How far (x, y, z) goes along one of Perlin's twelve directions. The low four bits of `h` pick it.
+priv fn slope(h: u32, x: f32, y: f32, z: f32) -> f32 {
+    let k = h & 15
+    let u = if k < 8 { x } else { y }
+    let v = if k < 4 { y } else if k == 12 || k == 14 { x } else { z }
+    (if k & 1 == 0 { u } else { -u }) + (if k & 2 == 0 { v } else { -v })
+}
+
+priv fn fade(t: f32) -> f32 { t * t * t * (t * (t * 6.0 - 15.0) + 10.0) }
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + t * (b - a) }
+priv fn mix3(a: Vec3, b: Vec3, t: f32) -> Vec3 { Vec3 { x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), z: mix(a.z, b.z, t) } }
+
+/// The unit cube a position is in, and how far into it the position is.
+@derive(Copy)
+priv struct Cell { ix: i32, iy: i32, iz: i32, dx: f32, dy: f32, dz: f32, seed: u32 }
+
+/// What the corner `i`, `j`, `k` steps along adds to each of the three values.
+priv fn Cell.corner(c: Cell, i: i32, j: i32, k: i32) -> Vec3 {
+    let h = hash(c.ix + i, c.iy + j, c.iz + k, c.seed)
+    let (x, y, z) = (c.dx - i.to_f32(), c.dy - j.to_f32(), c.dz - k.to_f32())
+    Vec3 { x: slope(h, x, y, z), y: slope(h >> 4, x, y, z), z: slope(h >> 8, x, y, z) }
+}
+
+/// Perlin noise with three separate values, each between about -1 and 1. It is 0 where x, y and z are all whole numbers,
+/// and also where there is nothing to compute: too far away, infinite or not a number.
+pub fn noise(x: f32, y: f32, z: f32, seed: u32) -> Vec3 {
+    // Written this way round, it also stops NaN.
+    if !(x.abs() < TOO_FAR && y.abs() < TOO_FAR && z.abs() < TOO_FAR) { return Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+    let (fx, fy, fz) = (std.f32.floor(x), std.f32.floor(y), std.f32.floor(z))
+    let c = Cell { ix: fx.to_i32(), iy: fy.to_i32(), iz: fz.to_i32(), dx: x - fx, dy: y - fy, dz: z - fz, seed: seed }
+    let (u, v, w) = (fade(c.dx), fade(c.dy), fade(c.dz))
+    let near = mix3(mix3(c.corner(0, 0, 0), c.corner(1, 0, 0), u), mix3(c.corner(0, 1, 0), c.corner(1, 1, 0), u), v)
+    let far = mix3(mix3(c.corner(0, 0, 1), c.corner(1, 0, 1), u), mix3(c.corner(0, 1, 1), c.corner(1, 1, 1), u), v)
+    mix3(near, far, w)
+}
+
+/// Moves each point by noise at its own position. `points` holds x, y, z for one point after another, and its length must
+/// be a multiple of three.
+pub fn displace(mut points: [f32], s: Settings) {
+    for i in 0..points.len() / 3 {
+        let (x, y, z) = (points[i * 3], points[i * 3 + 1], points[i * 3 + 2])
+        let sum = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+        let (frequency, strength) = (s.frequency, s.amplitude)
+        for octave in 0..s.octaves {
+            let n = noise(x * frequency, y * frequency, z * frequency, s.seed.wrapping_add(octave))
+            sum = Vec3 { x: sum.x + n.x * strength, y: sum.y + n.y * strength, z: sum.z + n.z * strength }
+            frequency = frequency * 2.0
+            strength = strength * 0.5
+        }
+        points[i * 3] = x + sum.x
+        points[i * 3 + 1] = y + sum.y
+        points[i * 3 + 2] = z + sum.z
+    }
+}
+
+/// Does the same on every processor core.
+pub fn displace_on_all_cores(mut points: [f32], s: Settings) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut points, CHUNK * 3) { _i, mut part => displace(mut part, s) }
+}

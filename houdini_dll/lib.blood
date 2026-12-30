@@ -1,0 +1,23 @@
+namespace houdini_dll
+
+/// If Blood stops on an error inside the DLL, the caller gets 0. So 0 can never mean that all went well.
+pub const DONE: i32 = 1
+pub const NOT_WHOLE_POINTS: i32 = 2
+pub const BAD_SETTINGS: i32 = 3
+
+pub const MAX_OCTAVES: u32 = 16
+
+/// Moves points in place. `points` holds x, y, z for one point after another. With any answer but `DONE` they are unchanged,
+/// except after 0, when some may have moved.
+@export("blood_noise_displace")
+pub fn blood_noise_displace(mut points: [f32], amplitude: f32, frequency: f32, octaves: u32, seed: u32, all_cores: bool) -> i32 {
+    if points.len() % 3 != 0 { return NOT_WHOLE_POINTS }
+    if !std.f32.is_finite(amplitude) || !std.f32.is_finite(frequency) || octaves == 0 || octaves > MAX_OCTAVES { return BAD_SETTINGS }
+    let s = Settings { amplitude: amplitude, frequency: frequency, octaves: octaves, seed: seed }
+    if all_cores {
+        provide { std.tasks.PoolTasks } { displace_on_all_cores(mut points, s) }
+    } else {
+        displace(mut points, s)
+    }
+    DONE
+}

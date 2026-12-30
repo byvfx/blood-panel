@@ -1,0 +1,45 @@
+// The same noise as houdini_dll/noise.blood, line by line, for a point wrangle. VEX has only signed integers, so `shrz`
+// shifts zeros in.
+int hash3(const int x, y, z, seed) {
+    int h = seed ^ (x * 0x8da6b343) ^ (y * 0xd8163841) ^ (z * 0xcb1ab31f);
+    h = (h ^ shrz(h, 15)) * 0x2c1b3c6d;
+    h = (h ^ shrz(h, 12)) * 0x297a2d39;
+    return h ^ shrz(h, 15);
+}
+
+float slope(const int h; const vector p) {
+    int k = h & 15;
+    float u = k < 8 ? p.x : p.y;
+    float v = k < 4 ? p.y : (k == 12 || k == 14 ? p.x : p.z);
+    return ((k & 1) == 0 ? u : -u) + ((k & 2) == 0 ? v : -v);
+}
+
+vector corner(const vector cell, d; const int i, j, k, seed) {
+    int h = hash3(int(cell.x) + i, int(cell.y) + j, int(cell.z) + k, seed);
+    vector c = set(d.x - i, d.y - j, d.z - k);
+    return set(slope(h, c), slope(shrz(h, 4), c), slope(shrz(h, 8), c));
+}
+
+float fade(const float t) { return t * t * t * (t * (t * 6.0 - 15.0) + 10.0); }
+vector mix3(const vector a, b; const float t) { return a + t * (b - a); }
+
+vector blood_noise(const vector p; const int seed) {
+    if (!(abs(p.x) < 8388608.0 && abs(p.y) < 8388608.0 && abs(p.z) < 8388608.0)) return 0;
+    vector cell = floor(p);
+    vector d = p - cell;
+    float u = fade(d.x), v = fade(d.y), w = fade(d.z);
+    vector near = mix3(mix3(corner(cell, d, 0, 0, 0, seed), corner(cell, d, 1, 0, 0, seed), u),
+                       mix3(corner(cell, d, 0, 1, 0, seed), corner(cell, d, 1, 1, 0, seed), u), v);
+    vector far = mix3(mix3(corner(cell, d, 0, 0, 1, seed), corner(cell, d, 1, 0, 1, seed), u),
+                      mix3(corner(cell, d, 0, 1, 1, seed), corner(cell, d, 1, 1, 1, seed), u), v);
+    return mix3(near, far, w);
+}
+
+vector sum = 0;
+float frequency = chf("frequency"), strength = chf("amplitude");
+for (int octave = 0; octave < chi("octaves"); octave++) {
+    sum += blood_noise(@P * frequency, chi("seed") + octave) * strength;
+    frequency *= 2.0;
+    strength *= 0.5;
+}
+@P += sum;

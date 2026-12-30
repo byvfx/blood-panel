@@ -110,6 +110,7 @@ The four repo checkers use the current folder's repo unless you name another one
 | `exr_fixtures` | Builds small EXR files for tests |
 | `framegaps` | The frame finder |
 | `publish_gate` | An approval rule for work done by AI agents, with a proof in its tests. An example, not a tool |
+| `houdini_dll` | Noise that moves points, as a DLL for Houdini's Python. An example, not a tool |
 | `docs` | The guides, and the test with AI models |
 | `tools` | Scripts that check everything and pack a release, and the [docs site](tools/site/README.md) |
 
@@ -125,6 +126,13 @@ such as the `hython` of Houdini 22:
 
 ```powershell
 hython tools\compare_with_openexr.py dist\exrpeek.exe D:\renders
+```
+
+If you touch the noise in `houdini_dll`, compare it with Rust and VEX inside Houdini. The first lines of
+[`noise.rs`](tools/houdini/noise.rs) say how to build the Rust one:
+
+```powershell
+hython tools\houdini\compare_in_houdini.py target\houdini_dll.dll rust_noise.dll
 ```
 
 ## Licence

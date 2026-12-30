@@ -1,0 +1,125 @@
+namespace houdini_dll
+
+priv const SETTINGS: Settings = Settings { amplitude: 0.5, frequency: 1.7, octaves: 3, seed: 7 }
+
+/// A coordinate from -50 to 50.
+priv fn coordinate(mut random: std.Tape) -> f32 { random.pick(100_001).to_f32() / 1000.0 - 50.0 }
+
+priv fn random_points(mut random: std.Tape, count: u64) -> Vec<f32> {
+    let points: Vec<f32> = []
+    for _ in 0..count * 3 { points.push(coordinate(mut random)) }
+    points
+}
+
+test "noise is zero on whole numbers and not elsewhere" {
+    for i in 0..5 {
+        let at = i.to_f32() - 2.0
+        assert noise(at, at + 1.0, at - 7.0, 3) == Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    }
+    let n = noise(0.3, 0.4, 0.6, 3)
+    assert n.x != 0.0 && n.y != 0.0 && n.z != 0.0
+    assert n.x != n.y && n.y != n.z && n.x != n.z
+}
+
+test "noise stays in range, uses most of it and has no preferred side" (seed: u64, mut random: std.Tape) {
+    let (low, high, total) = (0.0f32, 0.0f32, 0.0f32)
+    for _ in 0..3000 {
+        let n = noise(coordinate(mut random), coordinate(mut random), coordinate(mut random), seed.to_u32())
+        for value in [n.x, n.y, n.z] {
+            low = std.f32.min(low, value)
+            high = std.f32.max(high, value)
+            total += value
+        }
+    }
+    assert low >= -1.1 && high <= 1.1
+    assert low < -0.6 && high > 0.6
+    assert (total / 9000.0).abs() < 0.03
+}
+
+test "the low four bits pick one of Perlin's twelve directions" {
+    // With 1, 10 and 100 as coordinates, every direction gives another number. Four directions come up twice.
+    let expected: [f32; 16] = [11.0, 9.0, -9.0, -11.0, 101.0, 99.0, -99.0, -101.0, 110.0, 90.0, -90.0, -110.0, 11.0, 90.0, 9.0, -110.0]
+    for k in 0..16 {
+        let h = k.to_u32()
+        assert slope(h, 1.0, 10.0, 100.0) == expected[k]
+        // The other bits don't matter.
+        assert slope(h | 0xabc0, 1.0, 10.0, 100.0) == expected[k]
+    }
+}
+
+priv fn close(a: Vec3, b: Vec3) -> bool { (a.x - b.x).abs() < 0.02 && (a.y - b.y).abs() < 0.02 && (a.z - b.z).abs() < 0.02 }
+
+test "noise has no jumps, also where one cell meets the next" (seed: u64, mut random: std.Tape) {
+    let step = 0.001f32
+    for _ in 0..500 {
+        // Half of the samples straddle a cell wall.
+        let across = coordinate(mut random)
+        if random.pick(2) == 0 { across = std.f32.floor(across) - step / 2.0 }
+        let (a, b) = (coordinate(mut random), coordinate(mut random))
+        assert close(noise(across, a, b, 1), noise(across + step, a, b, 1))
+        assert close(noise(a, across, b, 1), noise(a, across + step, b, 1))
+        assert close(noise(a, b, across, 1), noise(a, b, across + step, 1))
+    }
+}
+
+test "far away, infinite and broken coordinates give no noise" {
+    let none = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    for bad in [8_388_608.0f32, -8_388_608.0, std.f32.MAX, std.f32.INFINITY, std.f32.NEG_INFINITY, std.f32.NAN] {
+        assert noise(bad, 0.5, 0.5, 1) == none
+        assert noise(0.5, bad, 0.5, 1) == none
+        assert noise(0.5, 0.5, bad, 1) == none
+    }
+    assert noise(8_388_607.5, 0.4, 0.4, 1) != none
+}
+
+test "another seed gives other noise, the same seed the same" {
+    assert noise(0.3, 0.4, 0.6, 1) == noise(0.3, 0.4, 0.6, 1)
+    assert noise(0.3, 0.4, 0.6, 1) != noise(0.3, 0.4, 0.6, 2)
+    // The largest seed is no problem, although each octave adds one to it.
+    let points: [f32; 3] = [0.3, 0.4, 0.6]
+    assert blood_noise_displace(mut points, 1.0, 1.0, 16, std.u32.MAX, false) == DONE
+}
+
+test "each octave is twice as fine and half as strong" {
+    let points: [f32; 3] = [0.3, 0.4, 0.6]
+    assert blood_noise_displace(mut points, 0.5, 2.0, 2, 9, false) == DONE
+    let (a, b) = (noise(0.3 * 2.0, 0.4 * 2.0, 0.6 * 2.0, 9), noise(0.3 * 4.0, 0.4 * 4.0, 0.6 * 4.0, 10))
+    assert points[0] == 0.3 + (a.x * 0.5 + b.x * 0.25)
+    assert points[1] == 0.4 + (a.y * 0.5 + b.y * 0.25)
+    assert points[2] == 0.6 + (a.z * 0.5 + b.z * 0.25)
+}
+
+test "all cores give exactly the same points as one" (seed: u64, mut random: std.Tape) {
+    // Fewer points than one piece of work, exactly one, and several with a part left over.
+    for count in [0u64, 1, 4096, 4097, 9000 + random.pick(5000)] {
+        let one = random_points(mut random, count)
+        let before = one.clone()
+        let all = one.clone()
+        assert blood_noise_displace(mut one, 0.5, 1.7, 3, seed.to_u32(), false) == DONE
+        assert blood_noise_displace(mut all, 0.5, 1.7, 3, seed.to_u32(), true) == DONE
+        assert one == all
+        assert count == 0 || one != before
+    }
+}
+
+test "zero amplitude moves nothing" (seed: u64, mut random: std.Tape) {
+    let points = random_points(mut random, 200)
+    let before = points.clone()
+    assert blood_noise_displace(mut points, 0.0, 1.7, 3, seed.to_u32(), false) == DONE
+    assert points == before
+}
+
+test "refuses wrong input and leaves the points alone" {
+    let points: Vec<f32> = [0.3, 0.4, 0.6, 0.7]
+    assert blood_noise_displace(mut points, 1.0, 1.0, 1, 0, false) == NOT_WHOLE_POINTS
+    points.push(0.1)
+    assert blood_noise_displace(mut points, 1.0, 1.0, 1, 0, false) == NOT_WHOLE_POINTS
+    points.push(0.2)
+    for bad in [std.f32.NAN, std.f32.INFINITY] {
+        assert blood_noise_displace(mut points, bad, 1.0, 1, 0, false) == BAD_SETTINGS
+        assert blood_noise_displace(mut points, 1.0, bad, 1, 0, false) == BAD_SETTINGS
+    }
+    for octaves in [0u32, MAX_OCTAVES + 1] { assert blood_noise_displace(mut points, 1.0, 1.0, octaves, 0, false) == BAD_SETTINGS }
+    assert points == [0.3f32, 0.4, 0.6, 0.7, 0.1, 0.2]
+    assert blood_noise_displace(mut points, 1.0, 1.0, MAX_OCTAVES, 0, false) == DONE
+}

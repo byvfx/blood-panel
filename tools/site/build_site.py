@@ -139,7 +139,7 @@ def tools_page(specimens):
 def notes_text():
     ideas = (REPO / "IDEAS.md").read_text(encoding="utf-8")
     learned = re.search(r"^## What I've learned so far\n(.*?)(?=^## )", ideas, re.S | re.M)[1]
-    return f"# Lab notes\n\n{learned.strip()}\n\n## What could come next\n\nThe [project ideas](https://github.com/byvfx/blood-panel/blob/main/IDEAS.md) are in the repo.\n".replace("From `framegaps`", "## The language\n\nFrom `framegaps`").replace("From the repo checkers,", "## Testing\n\nFrom the repo checkers,").replace("From `publish_gate`", "## Proving a rule\n\nFrom `publish_gate`").replace("From the review of", "## Git and Python surprises\n\nFrom the review of")
+    return f"# Lab notes\n\n{learned.strip()}\n\n## What could come next\n\nThe [project ideas](https://github.com/byvfx/blood-panel/blob/main/IDEAS.md) are in the repo.\n".replace("From `framegaps`", "## The language\n\nFrom `framegaps`").replace("From the repo checkers,", "## Testing\n\nFrom the repo checkers,").replace("From `publish_gate`", "## Proving a rule\n\nFrom `publish_gate`").replace("From `houdini_dll`", "## Inside Houdini\n\nFrom `houdini_dll`").replace("From the review of", "## Git and Python surprises\n\nFrom the review of")
 
 
 def check_links(out):
