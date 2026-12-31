@@ -31,7 +31,7 @@ priv fn ignored_files(folder: str) -> Option<Vec<str>> needs { upkeep.Git } {
 
 /// Entries look like `!! logs/`.
 pub fn parse_ignored(text: str) -> Vec<str> {
-    [e[3..e.len()].clone() for e in upkeep.nul_split(text) if e.starts_with("!! ") && !upkeep.in_cache(e[3..e.len()])]
+    [e[3..e.len()].clone() for e in upkeep.nul_split(text) if e.starts_with("!! ") && !patterns.in_cache(e[3..e.len()])]
 }
 
 /// Each line has a remote's HEAD and the branch it stands for, such as `refs/remotes/origin/main`.

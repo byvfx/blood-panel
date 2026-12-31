@@ -71,7 +71,7 @@ priv fn commands_in(text: str) -> Vec<Vec<str>> {
 
 /// `.\tools\exrpeek.exe` is called `exrpeek`.
 priv fn program_name(word: str) -> str {
-    let name = upkeep.file_name(word.replace("\\", "/"))
+    let name = patterns.file_name(word.replace("\\", "/"))
     if std.text.lower(name).ends_with(".exe") { name[0..name.len() - 4].clone() } else { name }
 }
 

@@ -2,7 +2,7 @@
 Package {
     name: "blendpeek"
     entry: "blendpeek.main"
-    deps: [Dep { name: "blend" }]
+    deps: [Dep { name: "blend" }, Dep { name: "blend_files", caps: [.Fs] }]
     test_deps: [Dep { name: "blend_fixtures" }]
     caps: [.Env, .Fs, .Stdio]
 }

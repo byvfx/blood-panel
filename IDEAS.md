@@ -58,10 +58,11 @@ Reads `.blend` files without Blender and reports the version, scenes, contents, 
 - **Result:** it gives the same answers as Blender 4.2, 5.1 and 5.2 in all 366 checks.
 - **Next:** clips and sounds in the video editor, and an MCP server like the one in `exrpeek`.
 
-### 14. `blendsweep`: tidy up around Blender files (S)
-Finds textures in a project folder that no `.blend` file uses, and old `.blend1` backups. Like the repo checkers, it would
-only report.
-- **Builds on:** the parser of `blendpeek`.
+### 14. `blendsweep`: tidy up around Blender files (S, first version done)
+Finds textures in a project folder that no `.blend` file uses, and old `.blend1` backups. Like the repo checkers, it only
+reports.
+- **Result:** I made projects in Blender 4.2, 5.1 and 5.2, deleted all it called unused, and Blender missed nothing.
+- **Next:** reading the video editor's strips properly, so that they no longer come out as "maybe".
 
 ### 15. Noise add-on for Blender (S)
 The DLL from `houdini-dll` already loads in Blender 4.2, 5.1 and 5.2 without a change, and moves a million points in about
@@ -161,6 +162,14 @@ From `blendpeek`, 2026-12-30:
   is an empty text, and listing that fails.
 - Blender drops a texture that nothing uses when it saves. My first sample with a missing texture had none, so the test
   proved nothing.
+
+From `blendsweep`, 2026-12-30:
+
+- Going by the fields I know isn't enough to call a texture unused. Strips, scripts and add-ons keep paths in places I'd
+  never look. So it also searches every byte for the names, and that still takes under a second for 700 MB.
+- The best test was the rude one: delete everything it calls unused, and ask Blender what's missing.
+- The two Blender tools share a package that may read files. The path patterns were in one that may also start programs,
+  so I split them off. `blendsweep` shouldn't be able to run anything, and now its list of permissions says so.
 
 From the review of the repo checkers, about git and Python:
 

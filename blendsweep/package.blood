@@ -1,0 +1,8 @@
+/// `blendsweep`: finds textures that no Blender file uses, and old backups. It only reports.
+Package {
+    name: "blendsweep"
+    entry: "blendsweep.main"
+    deps: [Dep { name: "blend" }, Dep { name: "blend_files", caps: [.Fs] }, Dep { name: "patterns" }]
+    test_deps: [Dep { name: "blend_fixtures" }]
+    caps: [.Env, .Fs, .Stdio]
+}

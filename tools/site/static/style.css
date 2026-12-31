@@ -24,7 +24,7 @@ header :focus-visible,.hero :focus-visible,.red :focus-visible{outline-color:#ff
 
 .hero{background:var(--red);color:#fff;display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:24px 56px;align-items:center;padding-bottom:110px}
 .hero p{font-size:20px;color:#ffe3e6;margin:0}
-.rack{list-style:none;margin:0;padding:0 14px;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));position:relative;isolation:isolate}
+.rack{list-style:none;margin:0;padding:0 14px;display:grid;grid-template-columns:repeat(8,minmax(0,1fr));position:relative;isolation:isolate}
 .rack::before,.rack::after{content:"";position:absolute;inset-inline:0;border-radius:5px;background:#f3e4e6}
 .rack::before{top:33%;height:13px;z-index:-1;background:#d9b9be}
 .rack::after{bottom:36px;height:22px;box-shadow:0 7px 0 #cfaab0;z-index:-1}
@@ -62,6 +62,8 @@ footer{background:var(--deep);color:#ffe3e6;padding-block:28px!important;font-si
 
 @media(max-width:860px){.hero,.split{grid-template-columns:minmax(0,1fr)}.rack{margin-top:26px}
 .doc{grid-template-columns:minmax(0,1fr);gap:20px}.toc{position:static;display:flex;flex-wrap:wrap;gap:0 18px}}
-@media(max-width:600px){body{font-size:16px}.toy pre{font-size:13px}.toy .cut{padding-inline:5px;min-width:36px}header{position:static}.rack{padding:0 4px}.rack span{font-size:13px;height:40px;line-height:1.25}.rack::after{bottom:50px}
+@media(min-width:861px) and (max-width:980px){.rack button{font-size:13px}}
+@media(max-width:600px){body{font-size:16px}.toy pre{font-size:13px}.toy .cut{padding-inline:5px;min-width:36px}header{position:static}.rack{padding:0 4px}.rack span{font-size:12px;height:40px;line-height:1.25}.rack::after{bottom:50px}
 .stack thead{display:none}.stack tr{display:block;padding-block:12px;border-top:1px solid var(--line)}.stack td{display:grid;grid-template-columns:74px minmax(0,1fr);border:0;padding:3px 0;overflow-wrap:anywhere}.stack td::before{content:attr(data-l);color:var(--soft)}.stack td pre{grid-column:1/-1}.stack .high{justify-self:start}}
+@media(max-width:359px){.rack span{font-size:10.5px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}

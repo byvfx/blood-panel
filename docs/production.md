@@ -28,7 +28,7 @@ git checkout <a commit you have looked at>
 pwsh tools/check.ps1
 ```
 
-You'll find the seven programs in `dist`, along with a `SHA256SUMS.txt`. Either way, put the folder on your `PATH` and
+You'll find the eight programs in `dist`, along with a `SHA256SUMS.txt`. Either way, put the folder on your `PATH` and
 you're set, with a few things to know:
 
 - **On another computer** they need the [Microsoft Visual C++
@@ -99,6 +99,13 @@ out.
 For Blender files, `blendpeek` saves the agent from starting Blender just to see what a file needs. Point it at a file or
 a folder before a render: anything in `missing` would come out pink, or not at all.
 
+`blendsweep` is for tidying up. Tell the agent to leave the deleting to you:
+
+```text
+To tidy a Blender project, run `blendsweep` on its top folder and show me what it finds. Never delete anything yourself.
+For each `maybe_unused`, look into the file it names and tell me what it does with the texture.
+```
+
 ### `exrpeek` as an MCP server
 
 An agent that speaks [MCP](https://modelcontextprotocol.io) doesn't need the command line at all. `exrpeek --mcp` gives
@@ -163,6 +170,17 @@ first:
 | `complete` | The whole file is there. `false` for partial copies, and then most other fields are `null` |
 | `missing` | Textures, linked files, sounds and so on that aren't where the file expects them, with the full path it tried |
 | `libraries` | The `.blend` files it links to, and what it takes from each |
+
+`blendsweep` prints one object for the whole folder. Its `findings` have a `code`, a `path`, a `message`, and the number
+of `files` and `bytes`. Numbered images share one finding, and `numbers` says which ones:
+
+| Code | Meaning |
+|---|---|
+| `unused_texture` | No `.blend` file in the folder loads it, and no file in the folder mentions its name |
+| `maybe_unused` | No `.blend` file loads it, but its name turns up somewhere. The message says where to look |
+| `old_backup` | A `.blend1`, `.blend2` and so on, whose original is still there |
+| `only_copy` | The same, but the original is gone. Think twice |
+| `unreadable_blend`, `unreadable_folder` | Something couldn't be read, so it says nothing about textures at all |
 
 ## What each tool can't do
 
@@ -240,6 +258,26 @@ do:
   loads.
 - **It checks paths on this computer.** `Z:\textures` may exist on the render farm and not on your laptop.
 - Files from the old big-endian computers, such as PowerPC Macs, get `unsupported_version`.
+
+### blendsweep
+
+A wrong answer here could cost you a texture, so it would rather say "maybe". I tested it by making projects in Blender
+4.2, 5.1 and 5.2, deleting everything it called unused, and opening them again. Nothing was missing. Still, move things
+to another folder first, and delete them once you're sure.
+
+- **Give it the top folder of the project.** A `.blend` file somewhere else can use textures in this folder, and
+  `blendsweep` would never know. The same goes for links to other folders, which it doesn't follow. It counts them in
+  `links_not_followed`.
+- **It can't look inside packed formats** other than `.blend`, such as `.usdc` and `.zip`, or read text saved as UTF-16.
+  It doesn't search files over
+  256 MB either, and counts them in `not_searched`.
+- **A script can put a name together from pieces.** Then the name itself isn't written anywhere, and the texture looks
+  unused.
+- **It only sweeps images and backups,** not videos, sounds or caches.
+- Images where a scene saves its renders count as `renders`, and it leaves them alone. Folders whose name starts with a
+  dot are ignored.
+- `--skip` keeps files out of the report. A skipped `.blend` file still counts as using its textures, unless it can't be
+  read.
 
 ## Move to a newer Blood
 

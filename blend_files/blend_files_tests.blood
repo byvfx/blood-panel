@@ -1,0 +1,109 @@
+namespace blend_files
+
+test "finds paths the way Blender means them" {
+    for (path, folder, want) in [
+        ("//tex/a.png", "/p", "/p/tex/a.png"), ("//..\\up\\a.png", "/p/shots", "/p/up/a.png"), ("//a.png", "", "a.png"),
+        ("/abs/a.png", "/p", "/abs/a.png"), ("a.png", "/p", "/p/a.png"), ("sub\\a.png", "", "sub/a.png"),
+    ] { assert resolve(path, folder) == want }
+}
+
+@target(os: "windows")
+test "finds Windows paths the way Blender means them" {
+    for (path, folder, want) in [
+        ("Z:\\tex\\a.png", "C:/p", "Z:/tex/a.png"), ("\\\\server\\share\\a.png", "C:/p", "//server/share/a.png"),
+        ("//..\\a.png", "C:\\p\\shots", "C:/p/a.png"), ("//a.png", "//server/share", "//server/share/a.png"),
+    ] { assert resolve(path, folder) == want }
+}
+
+test "knows a tile by its number" {
+    for (pattern, name, want) in [
+        ("a.<UDIM>.png", "a.1001.png", true), ("a.<UDIM>.png", "A.1001.PNG", true), ("a.<UDIM>.png", "a.101.png", false),
+        ("a.<UDIM>.png", "a.10011.png", false), ("a.<UDIM>.png", "a.10x1.png", false), ("a.<UDIM>.png", "b.1001.png", false),
+        ("a.<UDIM>.png", "a.1001.jpg", false), ("a.<UDIM>.png", "a..png", false), ("a.<UVTILE>.png", "a.u1_v2.png", true),
+        ("a.<UVTILE>.png", "a.u10_v12.png", true), ("a.<UVTILE>.png", "a.1001.png", false), ("a.<UVTILE>.png", "a.u_v2.png", false),
+        ("a.<UVTILE>.png", "a.u1_v.png", false), ("a.<UVTILE>.png", "a.ux_v2.png", false), ("a.<UVTILE>.png", "a.u1_vx.png", false),
+        ("a.<UVTILE>.png", "a.x1_v2.png", false), ("a.png", "a.png", true), ("a.png", "b.png", false),
+    ] { assert is_tile(pattern, name) == want }
+}
+
+priv fn found(names: Vec<str>, bytes: [u8]) -> Vec<u64> {
+    let n = Names.new(names)
+    n.look(bytes)
+    n.finish()
+}
+
+test "finds a name wherever it stands on its own" {
+    for text in [
+        "wood.png", "//tex/wood.png", "tex\\WOOD.PNG", "x = \"wood.png\"", "a wood.png b", "wood.png.wood.png", "(wood.png)", "wood.png\0", "wood.pngx", "..wood.png", "a.png wood.png",
+    ] { assert found(["wood.png"], std.bytes.of_str(text)) == [0] }
+    for text in ["darkwood.png", "my_wood.png", "my-wood.png", "2wood.png", "äwood.png", "Āwood.png", "wood.pn", "wood png", "wood.", "", ".png", "ood.png"] {
+        assert found(["wood.png"], std.bytes.of_str(text)).is_empty()
+    }
+    assert found(["a.png", "b.tif", "b.tiff", "A.PNG", "noending"], std.bytes.of_str("b.tiff a.png noending")) == [0, 1, 2, 3]
+    assert found(["b.tif", "b.tiff"], std.bytes.of_str("b.tif")) == [0]
+    assert Names.new([]).is_empty() && Names.new(["noending"]).is_empty() && !Names.new(["a.b"]).is_empty()
+    assert found([], std.bytes.of_str("a.png")).is_empty()
+}
+
+test "finds names from web addresses and tile patterns" {
+    assert found(["old wood.png", "Ünö.png"], std.bytes.of_str("tex/old%20wood.png tex/%C3%9Cn%c3%b6.png")) == [0, 1]
+    assert found(["Āê.png"], std.bytes.of_str("tex/%c4%80%c3%aa.png")) == [0]
+    assert found(["a/z{.png"], std.bytes.of_str("a%2Fz%7b.png")) == [0]
+    let tiles: Vec<str> = ["w.1001.png", "w_1011.png", "w.1002.x.png", "1003.png", "w.2001.png", "w.101.png", "w.10a1.png", "w.1001"]
+    // `1003.png` is a false alarm, on the safe side.
+    assert found(tiles, std.bytes.of_str("w.<UDIM>.png w_<udim>.png")) == [0, 1, 3]
+    assert found(tiles, std.bytes.of_str("w.<UDIM>.x.png, <UDIM>.png")) == [2, 3]
+}
+
+test "a name can be split over pieces, and files don't run into each other" {
+    let text = std.bytes.of_str("0123 tex/wood.png, leaf.jpeg and more. w.png")
+    let list: Vec<str> = ["wood.png", "leaf.jpeg", "w.png", "lost.png"]
+    for size in 1..text.len() + 1 {
+        let n = Names.new(list)
+        let at: u64 = 0
+        while at < text.len() {
+            n.look(text.view_of()[at..std.num.min(at + size, text.len())])
+            at += size
+        }
+        assert n.finish() == [0, 1, 2]
+        n.look(std.bytes.of_str("lost"))
+        assert n.finish().is_empty()
+        n.look(std.bytes.of_str(".png lost.png"))
+        assert n.finish() == [3]
+    }
+}
+
+test "finds every planted name in random bytes" (seed: u64, mut t: std.Tape) {
+    let list: Vec<str> = ["a.png", "wood.1001.exr", "Ü b.jpg"]
+    let n = Names.new(list)
+    for _ in 0..20 {
+        let bytes: Vec<u8> = []
+        for _ in 0..t.pick(80) { bytes.push(t.pick(256).to_u8()) }
+        let i = t.pick(3)
+        bytes.push(0)
+        bytes.push_bytes(std.bytes.of_str(list[i]))
+        bytes.push(0)
+        for _ in 0..t.pick(80) { bytes.push(t.pick(256).to_u8()) }
+        let cut = t.pick(bytes.len())
+        n.look(bytes.view_of()[0..cut])
+        n.look(bytes.view_of()[cut..])
+        assert n.finish().contains(i)
+    }
+}
+
+test "sees every byte of a file, however it is packed" {
+    let f = blend_fixtures.File.new(.New, "502")
+    f.scene("Main", 1)
+    let block: Vec<u8> = Vec.filled(300_000, 7)
+    block.push_bytes(std.bytes.of_str("/strip.png\0"))
+    f.block("DATA", "Link", 0, block)
+    let plain = f.finish()
+    for bytes in [plain.clone(), std.compress.zstd.compress(plain), std.compress.gzip.compress(plain)] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.write("/a.blend", bytes)?
+            let names = Names.new(["strip.png", "lost.png"])
+            assert inspect_all("/a.blend", mut names).is_healthy() && names.finish() == [0]
+            assert inspect("/a.blend").is_healthy()
+        }
+    }
+}

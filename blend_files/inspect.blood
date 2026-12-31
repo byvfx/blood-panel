@@ -1,5 +1,5 @@
 /// Reads a `.blend` file, packed or not, and looks for the files it uses.
-namespace blendpeek
+namespace blend_files
 
 const READ: u64 = 1 << 16
 /// Most unpacked bytes held at once.
@@ -23,6 +23,7 @@ pub struct Used {
     /// Where that is on this computer.
     pub resolved: str,
     pub status: Status,
+    pub source: blend.Source,
 }
 
 pub struct Contents {
@@ -55,12 +56,18 @@ pub fn Contents.count(c: Contents, status: Status) -> u64 {
 }
 
 pub fn inspect(path: str) -> Report needs { std.sys.Fs } {
+    let none = Names.new([])
+    inspect_all(path, mut none)
+}
+
+/// The same, and shows every unpacked byte to `names`. That is slower, because nothing can be skipped.
+pub fn inspect_all(path: str, mut names: Names) -> Report needs { std.sys.Fs } {
     let file_size: u64 = 0
     let contents: Result<Contents, Failure> = try {
         let fd = std.sys.Fs.open(path, .Read)?
         defer std.sys.Fs.close_quiet(move fd)
         file_size = std.sys.Fs.size(fd)?
-        .Ok(read_contents(path, fd, file_size)?)
+        .Ok(read_contents(path, fd, file_size, mut names)?)
     } catch {
         std.sys.IoError { kind, .. } => .Err(io_failure(kind)),
         Failure { code, message } => .Err(Failure { code, message }),
@@ -84,7 +91,7 @@ priv fn io_failure(kind: std.sys.IoKind) -> Failure {
 }
 
 priv fn read_contents(
-    path: str, fd: std.os.Fd, size: u64,
+    path: str, fd: std.os.Fd, size: u64, mut names: Names,
 ) -> Contents needs { std.sys.Fs } fails { std.sys.IoError, Failure, blend.Error } {
     if size == 0 { fail Failure { code: "empty_file", message: "The file is 0 bytes long." } }
     let start = std.sys.Fs.read_exact_at(fd, 0, std.num.min(size, 4))?
@@ -93,33 +100,37 @@ priv fn read_contents(
     let whole = true
     if start == [0x28, 0xb5, 0x2f, 0xfd] {
         compression = "zstd"
-        whole = unpack(fd, size, mut walker, true)?
+        whole = unpack(fd, size, mut walker, mut names, true)?
     } else if start.len() >= 2 && start[0..2] == [0x1f, 0x8b] {
         compression = "gzip"
-        whole = unpack(fd, size, mut walker, false)?
+        whole = unpack(fd, size, mut walker, mut names, false)?
     } else {
-        walk(fd, size, mut walker)?
+        walk(fd, size, mut walker, mut names)?
     }
     let facts = walker.facts()? ?? fail Failure { code: "truncated_header", message: "The file ends inside its header." }
     let complete = whole && walker.is_done()
     let files: Vec<Used> = []
     if facts.details is .Some(d) {
         let folder = (std.path.parent_view_in(std.path.host_flavor(), path) ?? "").clone()
-        for l in d.libraries { files.push(find("library", l.name, l.path, l.packed, false, folder)) }
-        for e in d.externals { files.push(find(e.kind, e.name, e.path, e.packed, e.source == .Tiles, folder)) }
+        for l in d.libraries { files.push(find("library", l.name, l.path, l.packed, .File, folder)) }
+        for e in d.externals { files.push(find(e.kind, e.name, e.path, e.packed, e.source, folder)) }
     }
     Contents { compression, complete, facts, files }
 }
 
-/// Reads a file that isn't packed, and jumps over what the walker doesn't need.
-priv fn walk(fd: std.os.Fd, size: u64, mut w: blend.Walker) needs { std.sys.Fs } fails { std.sys.IoError, blend.Error } {
+/// Reads a file that isn't packed, and jumps over what nobody needs.
+priv fn walk(
+    fd: std.os.Fd, size: u64, mut w: blend.Walker, mut names: Names,
+) needs { std.sys.Fs } fails { std.sys.IoError, blend.Error } {
     let at: u64 = 0
     while at < size && !w.is_done() {
-        let jump = std.num.min(w.skippable(), size - at)
+        let jump = if names.is_empty() { std.num.min(w.skippable(), size - at) } else { 0 }
         w.jump(jump)
         at += jump
         let n = std.num.min(READ, size - at)
-        w.push(std.sys.Fs.read_exact_at(fd, at, n)?)?
+        let bytes = std.sys.Fs.read_exact_at(fd, at, n)?
+        names.look(bytes)
+        w.push(bytes)?
         at += n
     }
 }
@@ -138,7 +149,7 @@ priv fn Unpacker.new(is_zstd: bool) -> Unpacker {
 
 /// Unpacks a file a piece at a time. False means that the packed data ends too early.
 priv fn unpack(
-    fd: std.os.Fd, size: u64, mut w: blend.Walker, is_zstd: bool,
+    fd: std.os.Fd, size: u64, mut w: blend.Walker, mut names: Names, is_zstd: bool,
 ) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Failure, blend.Error } {
     let unpacker = Unpacker.new(is_zstd)
     let out: Vec<u8> = []
@@ -151,12 +162,14 @@ priv fn unpack(
         loop {
             let (taken, made) = unpacker.step(packed[used..], mut out)?
             used += taken
+            names.look(out)
             w.push(out)?
             out.clear()
             if used == n && made == 0 { break }
         }
     }
     let whole = unpacker.finish(mut out)?
+    names.look(out)
     w.push(out)?
     whole
 }
@@ -184,16 +197,16 @@ priv fn broken_packing(what: str) -> Failure {
     Failure { code: "damaged", message: "The compressed data is broken ($what)." }
 }
 
-priv fn find(kind: str, name: str, path: str, packed: bool, tiles: bool, folder: str) -> Used needs { std.sys.Fs } {
+priv fn find(kind: str, name: str, path: str, packed: bool, source: blend.Source, folder: str) -> Used needs { std.sys.Fs } {
     let resolved = resolve(path, folder)
     let status: Status = if packed {
         .Packed
-    } else if if tiles { any_tile(resolved) } else { is_there(resolved) } {
+    } else if if source == .Tiles { any_tile(resolved) } else { is_there(resolved) } {
         .Found
     } else {
         .Missing
     }
-    Used { kind: kind.clone(), name: name.clone(), path: path.clone(), resolved, status }
+    Used { kind: kind.clone(), name: name.clone(), path: path.clone(), resolved, status, source }
 }
 
 /// `//` at the start of a path means the folder of the .blend file. Blender on Windows stores `//tex\wood.png`.

@@ -1,0 +1,244 @@
+/// Lists a project folder, and reads what is in it.
+namespace blendsweep
+
+/// The images Blender can load.
+const IMAGES: Vec<str> = [
+    "avif", "bmp", "bw", "cin", "dds", "dpx", "exr", "hdr", "j2c", "j2k", "jp2", "jpeg", "jpg", "pdd", "png", "psb", "psd", "rgb",
+    "rgba", "sgi", "tga", "tif", "tiff", "tx", "webp",
+]
+/// Large files that don't name textures.
+const MEDIA: Vec<str> = ["avi", "flac", "m4a", "m4v", "mkv", "mov", "mp3", "mp4", "mpg", "ogg", "ogv", "vdb", "wav", "webm"]
+/// Other files are searched for names up to this size.
+const MAX_OTHER: u64 = 1 << 28
+const PIECE: u64 = 1 << 20
+
+/// Paths below the root, with `/`.
+pub struct Tree {
+    pub blends: Vec<str> = [],
+    pub backups: Vec<str> = [],
+    pub images: Vec<str> = [],
+    pub others: Vec<str> = [],
+    /// Folders that couldn't be listed.
+    pub closed: Vec<str> = [],
+    /// Links to other folders. They could lead in circles.
+    pub links: Vec<str> = [],
+}
+
+pub struct Report {
+    pub folder: str,
+    pub blend_files: u64,
+    pub images: u64,
+    pub used: u64,
+    pub renders: u64,
+    /// Files that weren't searched for names, because they are too large or can't be read.
+    pub not_searched: u64,
+    /// Links to other folders, which weren't followed.
+    pub links: u64,
+    /// False if something couldn't be read, so that nothing is said about textures.
+    pub textures_checked: bool,
+    pub findings: Vec<Finding>,
+}
+
+/// Fails only if the folder itself can't be listed.
+pub fn list_tree(root: str) -> Tree needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tree = Tree {}
+    let first = std.sys.Fs.list(root)?
+    tree.add(root, "", first)
+    // The folders found so far, each with a `/` at its end.
+    let waiting = [e.name.clone() for e in first if is_open_folder(e)]
+    let next: u64 = 0
+    while next < waiting.len() {
+        let folder = waiting[next].clone()
+        next += 1
+        let entries = std.sys.Fs.list("$root/$folder") catch {
+            std.sys.IoError { .. } => {
+                tree.closed.push(folder)
+                continue
+            }
+        }
+        tree.add(root, "$folder/", entries)
+        for e in entries { if is_open_folder(e) { waiting.push("$folder/${e.name}") } }
+    }
+    tree.blends.sort()
+    tree.backups.sort()
+    tree.images.sort()
+    tree.others.sort()
+    tree.closed.sort()
+    tree
+}
+
+/// Folders such as `.git` are left alone.
+priv fn is_open_folder(e: std.sys.DirEntry) -> bool { e.kind == .Dir && !e.name.starts_with(".") }
+
+pub fn Tree.add(mut t: Tree, root: str, folder: str, entries: Vec<std.sys.DirEntry>) needs { std.sys.Fs } {
+    for e in entries {
+        if e.kind == .Dir { continue }
+        let path = "$folder${e.name}"
+        if e.kind == .Symlink && is_folder("$root/$path") {
+            t.links.push(path)
+            continue
+        }
+        let ending = ending_of(e.name)
+        if ending == "blend" {
+            t.blends.push(path)
+        } else if backup_of(e.name).is_some() {
+            t.backups.push(path)
+        } else if IMAGES.contains(ending) {
+            // macOS leaves files such as `._wood.png` on shared drives.
+            if !e.name.starts_with(".") { t.images.push(path) }
+        } else if !MEDIA.contains(ending) {
+            t.others.push(path)
+        }
+    }
+}
+
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+priv fn ending_of(name: str) -> str {
+    let dot = name.rfind(".") ?? return ""
+    std.text.ascii_lower_str(name[dot + 1..].clone())
+}
+
+/// `given` is the folder as the user wrote it, which may be how the .blend files write it too.
+pub fn check(root: str, given: str, tree: Tree, skip: Vec<str>) -> Report needs { std.sys.Fs } {
+    let host = std.path.host_flavor()
+    let sweep = Sweep.new(root, if std.path.is_abs_in(host, given) { given } else { "" }, tree.images)
+    let names = blend_files.Names.new([patterns.file_name(p) for p in tree.images])
+    let findings: Vec<Finding> = []
+    for path in tree.closed {
+        if patterns.matches_any(skip, "$path/") { continue }
+        findings.push(Finding { code: "unreadable_folder", path: path.clone(), files: [], message: "This folder can't be listed, so nothing is said about textures." })
+    }
+
+    // The .blend files come first, because they are the best place to look.
+    for path in tree.blends {
+        let full = "$root/$path"
+        let r = blend_files.inspect_all(full, mut names)
+        sweep.see(names.finish(), path)
+        let trouble = ""
+        match r.contents {
+            .Err(e) => trouble = e.message,
+            .Ok(c) => {
+                if !c.complete { trouble = "The file is cut short." }
+                for f in c.files { sweep.use_path(f.resolved, f.source) }
+                if c.facts.details is .Some(d) {
+                    let folder = full[0..full.len() - patterns.file_name(full).len() - 1]
+                    for s in d.scenes { if s.output is .Some(o) { sweep.output_path(output_in(o, folder)) } }
+                }
+            },
+        }
+        if !trouble.is_empty() && !patterns.matches_any(skip, path) {
+            findings.push(Finding {
+                code: "unreadable_blend", path: path.clone(), files: [path.clone()],
+                message: "$trouble Nothing is said about textures, because this file may use them. To go on without it, use --skip.",
+            })
+        }
+    }
+    let textures_checked = findings.is_empty()
+
+    let not_searched: u64 = 0
+    if textures_checked {
+        for path in tree.backups {
+            let _ = blend_files.inspect_all("$root/$path", mut names)
+            sweep.see(names.finish(), path)
+        }
+        for path in tree.others {
+            if !search("$root/$path", mut names, MAX_OTHER) { not_searched += 1 }
+            sweep.see(names.finish(), path)
+        }
+        findings.append_move(sweep.findings())
+    }
+    for path in tree.backups {
+        let original = backup_of(path) ?? continue
+        let name = patterns.file_name(original)
+        let is_there = false
+        for b in tree.blends { if std.text.lower(b) == std.text.lower(original) { is_there = true } }
+        findings.push(if is_there {
+            Finding { code: "old_backup", path: path.clone(), files: [path.clone()], message: "Blender's backup of $name, which is still there." }
+        } else {
+            Finding { code: "only_copy", path: path.clone(), files: [path.clone()], message: "Blender's backup of $name, which is gone. This may be the only copy." }
+        })
+    }
+
+    let wanted: Vec<Finding> = []
+    for f in findings {
+        if f.code == "unreadable_folder" {
+            wanted.push(f.clone())
+            continue
+        }
+        let files = [p.clone() for p in f.files if !patterns.matches_any(skip, p)]
+        if files.is_empty() { continue }
+        let bytes: u64 = 0
+        for p in files { bytes += size_of("$root/$p") }
+        wanted.push(Finding { files, bytes, ..f.clone() })
+    }
+    Report {
+        folder: root.clone(), blend_files: tree.blends.len(), images: tree.images.len(), used: sweep.count_used(),
+        renders: sweep.count_renders(), not_searched, links: tree.links.len(), textures_checked, findings: wanted,
+    }
+}
+
+/// Keeps a `/` at the end, which says that renders go into that folder.
+priv fn output_in(stored: str, folder: str) -> str {
+    let full = blend_files.resolve(stored, folder)
+    if (stored.ends_with("/") || stored.ends_with("\\")) && !full.ends_with("/") { full.push("/") }
+    full
+}
+
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } {
+    let stat = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    stat.len
+}
+
+/// False if the file wasn't searched, or not to its end.
+priv fn search(path: str, mut names: blend_files.Names, max: u64) -> bool needs { std.sys.Fs } {
+    try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let size = std.sys.Fs.size(fd)?
+        if size > max { return false }
+        let at: u64 = 0
+        while at < size {
+            let n = std.num.min(PIECE, size - at)
+            names.look(std.sys.Fs.read_exact_at(fd, at, n)?)
+            at += n
+        }
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// One JSON object on one line.
+pub fn report_json(r: Report) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", "blendsweep/1")
+    w.field_str("folder", r.folder)
+    w.field_bool("clean", r.findings.is_empty())
+    w.field_u64("blend_files", r.blend_files)
+    w.field_u64("images", r.images)
+    w.field_u64("used", r.used)
+    w.field_u64("renders", r.renders)
+    w.field_u64("not_searched", r.not_searched)
+    w.field_u64("links_not_followed", r.links)
+    w.field_bool("textures_checked", r.textures_checked)
+    w.key("findings")
+    w.begin_array()
+    for f in r.findings {
+        w.begin_object()
+        w.field_str("code", f.code)
+        w.field_str("path", f.path)
+        if f.numbers is .Some(n) { w.field_str("numbers", n) }
+        w.field_u64("files", f.files.len())
+        w.field_u64("bytes", f.bytes)
+        w.field_str("message", f.message)
+        w.end_object()
+    }
+    w.end_array()
+    w.end_object()
+    let out = w.finish()
+    out.push("\n")
+    out
+}

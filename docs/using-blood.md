@@ -1,6 +1,6 @@
 # What I learned using Blood
 
-I built seven small tools, one proof and a DLL for Houdini in Blood 0.0.26, on Windows. These are my notes from doing that: what tripped me
+I built eight small tools, one proof and a DLL for Houdini in Blood 0.0.26, on Windows. These are my notes from doing that: what tripped me
 up, what I liked, and whether I'd use it again. It only covers the parts of Blood I've used. For the whole language, the
 compiler comes with its own manual, `blood guide`, and it's a good one.
 
@@ -90,7 +90,7 @@ computer, and [the script](../tools/houdini/compare_in_houdini.py) is there if y
 
 ## Would I use it again?
 
-For small tools, yes. After three days and seven tools, the compiler and its error messages had won me over. Tests are a
+For small tools, yes. After three days and eight tools, the compiler and its error messages had won me over. Tests are a
 pleasure to write when everything outside can be faked. The only bug I ran into was in the standard library, not the
 compiler, and that's impressive for something this young.
 

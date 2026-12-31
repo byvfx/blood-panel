@@ -8,7 +8,7 @@ python tools/site/build_site.py          # writes _site, and fails on a broken l
 python -m http.server --directory _site  # look at it on http://localhost:8000
 ```
 
-- `capture.py` runs the seven programs on planted samples and saves what they print in `specimens.json`. Run
+- `capture.py` runs the eight programs on planted samples and saves what they print in `specimens.json`. Run
   `python tools/site/capture.py dist` after you change a tool's output or help. CI fails if you forget.
 - `build_site.py` makes the pages. The text of the home page and the list of tools are in it.
 - `static` holds the styles, the script for the test tubes and the "break it yourself" toy, and the

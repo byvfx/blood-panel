@@ -47,7 +47,7 @@ pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
             if !emit(report_json(no_blend_files(path), args.files), args.pretty)? { return 1 }
         }
         for file in files {
-            let r = inspect(file)
+            let r = blend_files.inspect(file)
             if !r.is_healthy() { healthy = false }
             if !emit(report_json(r, args.files), args.pretty)? { return 1 }
         }
@@ -55,9 +55,9 @@ pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
     if healthy { 0 } else { 1 }
 }
 
-priv fn no_blend_files(path: str) -> Report {
-    let failure = Failure { code: "no_blend_files", message: "This folder has no .blend files directly inside it." }
-    Report { path: path.clone(), file_size: 0, contents: .Err(failure) }
+priv fn no_blend_files(path: str) -> blend_files.Report {
+    let failure = blend_files.Failure { code: "no_blend_files", message: "This folder has no .blend files directly inside it." }
+    blend_files.Report { path: path.clone(), file_size: 0, contents: .Err(failure) }
 }
 
 /// A folder's `.blend` files by name, or the path itself. `inspect` reports a path that can't be opened.

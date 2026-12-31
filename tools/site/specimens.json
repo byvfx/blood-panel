@@ -195,7 +195,7 @@
     "path": "C:/work/scenes/shot010.blend",
     "ok": true,
     "complete": true,
-    "file_size": 1529,
+    "file_size": 4389,
     "compression": "none",
     "version": "5.2",
     "subversion": 44,
@@ -255,7 +255,7 @@
     "path": "C:/work/scenes/shot020.blend",
     "ok": true,
     "complete": false,
-    "file_size": 629,
+    "file_size": 3489,
     "compression": "none",
     "version": "5.2",
     "subversion": null,
@@ -272,5 +272,51 @@
    }
   ],
   "help": "Reports what is inside Blender files as JSON, without Blender.\n\nUsage: blendpeek [OPTIONS] [PATH]...\n\nArguments:\n  [PATH]...  Blender files or folders\n\nOptions:\n      --files    List every file it uses, not only the missing ones\n      --pretty   Indent the JSON\n      --schema   Print the JSON Schema of the output and exit\n  -h, --help     Print help\n  -V, --version  Print version\n\nOutput: one JSON object per line and per file.\nA folder means every .blend file directly inside it.\n\nExit codes: 0 every file is readable and complete, and all files it uses are there; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  blendpeek shot010.blend\n  blendpeek --files --pretty shot010.blend\n  blendpeek assets\\props\n"
+ },
+ "blendsweep": {
+  "report": {
+   "schema": "blendsweep/1",
+   "folder": "C:/work/robot",
+   "clean": false,
+   "blend_files": 1,
+   "images": 5,
+   "used": 1,
+   "renders": 0,
+   "not_searched": 0,
+   "links_not_followed": 0,
+   "textures_checked": true,
+   "findings": [
+    {
+     "code": "unused_texture",
+     "path": "tex/wood_v#.png",
+     "numbers": "001-003",
+     "files": 3,
+     "bytes": 12288,
+     "message": "No .blend file here loads these 3 images, and no file here mentions their names."
+    },
+    {
+     "code": "maybe_unused",
+     "path": "tex/rust.png",
+     "files": 1,
+     "bytes": 4096,
+     "message": "No .blend file here loads this image, but look at robot.blend1 first: its name is in it."
+    },
+    {
+     "code": "only_copy",
+     "path": "old/arm.blend1",
+     "files": 1,
+     "bytes": 701,
+     "message": "Blender's backup of arm.blend, which is gone. This may be the only copy."
+    },
+    {
+     "code": "old_backup",
+     "path": "robot.blend1",
+     "files": 1,
+     "bytes": 1853,
+     "message": "Blender's backup of robot.blend, which is still there."
+    }
+   ]
+  },
+  "help": "Finds textures that no Blender file uses, and old backups.\n\nUsage: blendsweep [OPTIONS] [FOLDER]\n\nArguments:\n  [FOLDER]  Project folder (default: the current folder)\n\nOptions:\n      --skip <PATTERN>  Don't report files matching this pattern (repeatable); * is any text, and a\n                        pattern without / is a file name\n  -h, --help            Print help\n  -V, --version         Print version\n\nReads every .blend file in a folder and everything below it, and reports as JSON:\n  unused_texture     no .blend file here loads this image, and no file here mentions its name\n  maybe_unused       no .blend file here loads this image, but some file mentions its name\n  old_backup         a .blend1 file whose original is still there\n  only_copy          a .blend1 file whose original is gone\n  unreadable_blend   while there is one of these, no texture is called unused\n  unreadable_folder  the same\n\nIt never changes or deletes anything. Give it the top folder of a project: a .blend file outside the folder\ncan use textures inside it, and blendsweep would not know.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  blendsweep D:\\projects\\robot\n  blendsweep --skip \"references/\" --skip \"*_preview.png\" D:\\projects\\robot\n"
  }
 }

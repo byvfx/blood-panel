@@ -1,4 +1,4 @@
-namespace upkeep
+namespace patterns
 
 /// Whether a path matches a pattern. `*` stands for any text, folders included. A pattern ending in `/` means everything
 /// in that folder, and one without `/` is compared with the file name alone.

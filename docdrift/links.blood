@@ -48,7 +48,7 @@ pub fn check_links(doc_path: str, links: Vec<Link>, tree: Tree) -> Vec<upkeep.Fi
 
 /// Links between GitHub wiki pages leave out `.md`. A folder with a Home page is a wiki.
 priv fn in_wiki(doc_path: str, tree: Tree) -> bool {
-    let folder = doc_path[0..doc_path.len() - upkeep.file_name(doc_path).len()].clone()
+    let folder = doc_path[0..doc_path.len() - patterns.file_name(doc_path).len()].clone()
     !folder.is_empty() && tree.paths.contains("${folder}Home.md")
 }
 

@@ -18,7 +18,7 @@ param(
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot "..")
-$tools = "exrpeek", "blendpeek", "framegaps", "strays", "docdrift", "branchsweep", "mutant"
+$tools = "exrpeek", "blendpeek", "blendsweep", "framegaps", "strays", "docdrift", "branchsweep", "mutant"
 
 Write-Host "== check, lint and test"
 blood check

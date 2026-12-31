@@ -1,0 +1,224 @@
+namespace blendsweep
+
+/// Runs the command on in-memory files and returns the exit code and standard output. Each file is one byte unless given.
+priv fn output_of(args: Vec<str>, blends: Vec<(str, Vec<u8>)>, others: Vec<str>) -> (u8, str) {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        try {
+            for f in blends { put(f.0, f.1)? }
+            for path in others { put(path, [1])? }
+            let status = run(cli.parse<Args>(args)?)?
+            (status, std.sys.Stdio.Capture.stdout_text()?)
+        } catch {
+            std.sys.IoError { path, .. } => (99, "io error $path"),
+            std.Malformed { .. } => (99, "bad utf-8"),
+            NotFound { .. } => (99, "a file without a folder"),
+            cli.Usage { .. } => (99, "usage"),
+        }
+    }
+}
+
+priv fn put(path: str, bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError, NotFound } {
+    std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+    std.sys.Fs.write(path, bytes)?
+}
+
+/// `code path files` for each finding.
+priv fn found(out: str) -> Vec<str> {
+    let list: Vec<str> = []
+    let parts = out.split("{\"code\":\"")
+    for i in 1..parts.len() {
+        let fields = parts[i].split("\"")
+        list.push("${fields[0]} ${fields[4]}")
+    }
+    list
+}
+
+/// A file that loads these images, and has some more text in it.
+priv fn blend_with(images: Vec<(str, u16)>, text: str) -> Vec<u8> {
+    let f = blend_fixtures.File.new(.New, "502")
+    f.scene("Main", 1)
+    for i in images { f.image("Image", i.0, i.1, 0) }
+    f.block("DATA", "Link", 0, std.bytes.of_str(" $text "))
+    f.finish()
+}
+
+test "prints one line, with a finding of each kind" {
+    let main = blend_with([("//tex/used.png", 1)], "strip.png")
+    let (status, out) = output_of(["/p"], [("/p/main.blend", main.clone()), ("/p/main.blend1", main.clone()), ("/p/old/gone.blend2", main.clone())], [
+        "/p/tex/used.png", "/p/tex/lost.png", "/p/tex/strip.png", "/p/renders/shot_0001.png", "/p/dead/d.1.png", "/p/dead/d.2.png", "/p/dead/d.3.png", "/p/dead/d.10.png",
+    ])
+    assert status == 1
+    let backup = main.len()
+    assert out == "{\"schema\":\"blendsweep/1\",\"folder\":\"/p\",\"clean\":false,\"blend_files\":1,\"images\":8,\"used\":1,\"renders\":1,\"not_searched\":0,\"links_not_followed\":0,\"textures_checked\":true,\"findings\":[{\"code\":\"unused_texture\",\"path\":\"dead/d.#.png\",\"numbers\":\"1-3, 10\",\"files\":4,\"bytes\":4,\"message\":\"No .blend file here loads these 4 images, and no file here mentions their names.\"},{\"code\":\"unused_texture\",\"path\":\"tex/lost.png\",\"files\":1,\"bytes\":1,\"message\":\"No .blend file here loads this image, and no file here mentions its name.\"},{\"code\":\"maybe_unused\",\"path\":\"tex/strip.png\",\"files\":1,\"bytes\":1,\"message\":\"No .blend file here loads this image, but look at main.blend first: its name is in it.\"},{\"code\":\"old_backup\",\"path\":\"main.blend1\",\"files\":1,\"bytes\":$backup,\"message\":\"Blender's backup of main.blend, which is still there.\"},{\"code\":\"only_copy\",\"path\":\"old/gone.blend2\",\"files\":1,\"bytes\":$backup,\"message\":\"Blender's backup of gone.blend, which is gone. This may be the only copy.\"}]}\n"
+    let _ = std.json.Value.parse(out)?
+}
+
+test "a tidy project is clean" {
+    let (status, out) = output_of(["/p"], [("/p/a/x.blend", blend_with([("//../tex/A.PNG", 1)], "")), ("/p/y.blend", blend_with([("/p/tex\\b.png", 1)], ""))], ["/p/tex/a.png", "/p/tex/b.png", "/p/notes.txt", "/p/.git/c.png", "/p/tex/._a.png"])
+    assert status == 0 && out.contains("\"clean\":true,\"blend_files\":2,\"images\":2,\"used\":2,\"renders\":0,\"not_searched\":0,\"links_not_followed\":0,\"textures_checked\":true,\"findings\":[]}")
+}
+
+test "a sequence means all frames, and tiles all tiles" {
+    let main = blend_with([("//s/a_0003_left.png", 2), ("//t/w.<UDIM>.png", 6), ("//f/one.1.png", 1)], "")
+    let (_, out) = output_of(["/p"], [("/p/m.blend", main.clone())], [
+        "/p/s/a_0001_left.png", "/p/s/a_0003_left.png", "/p/s/a_12_left.png", "/p/s/a_0001_right.png", "/p/s/b_0001_left.png", "/p/s/a_left.png",
+        "/p/t/w.1001.png", "/p/t/w.1002.png", "/p/t/w.x.png", "/p/f/one.1.png", "/p/f/one.2.png",
+    ])
+    assert out.contains("\"used\":6")
+    assert found(out) == ["unused_texture f/one.2.png", "unused_texture s/a_0001_right.png", "unused_texture s/a_left.png", "unused_texture s/b_0001_left.png", "unused_texture t/w.x.png"]
+}
+
+test "the old versions of a texture are listed by number" {
+    let main = blend_with([("//wood_v003.png", 1)], "")
+    let (_, out) = output_of(["/p"], [("/p/m.blend", main.clone())], ["/p/wood_v001.png", "/p/wood_v002.png", "/p/wood_v003.png", "/p/wood_v005.png"])
+    assert out.contains("\"path\":\"wood_v#.png\",\"numbers\":\"001-002, 005\",\"files\":3")
+    // Two are too few to be a sequence.
+    let (_, out) = output_of(["/p"], [("/p/m.blend", main.clone())], ["/p/w1.png", "/p/w2.png"])
+    assert found(out) == ["unused_texture w1.png", "unused_texture w2.png"] && !out.contains("numbers")
+}
+
+test "one name puts the whole sequence in doubt" {
+    let (_, out) = output_of(["/p"], [("/p/m.blend", blend_with([], "plate.0001.png"))], ["/p/plate.0001.png", "/p/plate.0002.png", "/p/plate.0003.png"])
+    assert out.contains("\"code\":\"maybe_unused\",\"path\":\"plate.#.png\",\"numbers\":\"0001-0003\",\"files\":3") && out.contains("a name from this set is in it")
+}
+
+test "looks for names in other files and in backups, and says where" {
+    let empty = blend_with([], "")
+    let (_, out) = output_of(["/p"], [
+        ("/p/m.blend", empty), ("/p/m.blend1", blend_with([("//b.png", 1)], "")), ("/p/x/s.py", std.bytes.of_str("load('c.png')")), ("/p/v.mp4", std.bytes.of_str("d.png")),
+    ], ["/p/b.png", "/p/c.png", "/p/d.png"])
+    assert found(out) == ["unused_texture d.png", "maybe_unused b.png", "maybe_unused c.png", "old_backup m.blend1"]
+    assert out.contains("look at m.blend1 first") && out.contains("look at x/s.py first")
+}
+
+test "renders are not textures, wherever Blender puts the number" {
+    for (output, name, want) in [
+        ("//out/shot_", "out/shot_0001.png", true), ("//out/shot_", "out/shot_0001.exr", true), ("//out/shot_", "out/shot_.png", false),
+        ("//out/shot_", "out/shot_a1.png", false), ("//out/shot_", "out/shot_0001_b.png", false), ("//out/shot_", "tex/shot_0001.png", false),
+        ("//out/", "out/0001.png", true), ("//out\\", "out/0001.png", true), ("//out/", "out0001.png", false), ("//out/", "out/wood.png", false), ("//out", "out0001.png", true),
+        ("//out/a_##_b", "out/a_07_b.png", true), ("//out/a_##_b", "out/a_107_b.png", true), ("//out/a_##_b", "out/a_07.png", false), ("//out/a_##_b", "out/a_07_c.png", false),
+        ("//o/a#b##", "o/a#b12.png", true), ("//out/##", "out/07.png", true), ("//out/shot_", "out/shot_12", true), ("//", "0001.png", true), ("//", "wood.png", false),
+    ] {
+        let s = Sweep.new("/p", "", [name.clone()])
+        s.output_path(output_in(output, "/p"))
+        assert (s.count_renders() == 1) == want
+        assert s.findings().is_empty() == want
+    }
+}
+
+test "a render that is also loaded counts as used" {
+    let main = blend_with([("//renders/shot_0001.png", 1)], "")
+    let (status, out) = output_of(["/p"], [("/p/m.blend", main.clone())], ["/p/renders/shot_0001.png", "/p/renders/shot_0002.png"])
+    assert status == 0 && out.contains("\"used\":1,\"renders\":1")
+}
+
+test "says nothing about textures while a .blend file can't be read" {
+    let good = blend_with([], "")
+    let cut = good.view_of()[0..good.len() - 30].to_vec()
+    for bad in [cut, std.bytes.of_str("not a blend file"), []] {
+        let blends: Vec<(str, Vec<u8>)> = [("/p/a.blend", good.clone()), ("/p/b.blend", bad.clone()), ("/p/a.blend1", good.clone())]
+        let (status, out) = output_of(["/p"], blends, ["/p/wood.png"])
+        assert status == 1 && out.contains("\"textures_checked\":false")
+        assert found(out) == ["unreadable_blend b.blend", "old_backup a.blend1"]
+        // Whoever skips the file takes the risk.
+        let (_, out) = output_of(["--skip", "b.blend", "/p"], blends, ["/p/wood.png"])
+        assert out.contains("\"textures_checked\":true") && found(out) == ["unused_texture wood.png", "old_backup a.blend1"]
+    }
+}
+
+test "no shortened .blend file ever makes a texture look unused" {
+    let whole = blend_with([("//wood.png", 1)], "")
+    for bytes in [whole.clone(), std.compress.zstd.compress(whole), std.compress.gzip.compress(whole)] {
+        for cut in 0..bytes.len() {
+            if cut % 7 != 0 && cut + 40 < bytes.len() { continue }
+            let (_, out) = output_of(["/p"], [("/p/a.blend", bytes.view_of()[0..cut].to_vec())], ["/p/wood.png"])
+            assert found(out) == ["unreadable_blend a.blend"]
+        }
+    }
+}
+
+test "a damaged backup hides nothing" {
+    let (_, out) = output_of(["/p"], [("/p/a.blend", blend_with([], "")), ("/p/a.blend1", std.bytes.of_str("junk"))], ["/p/wood.png"])
+    assert found(out) == ["unused_texture wood.png", "old_backup a.blend1"]
+}
+
+test "skipped files are not reported, but skipped .blend files still count" {
+    let blends: Vec<(str, Vec<u8>)> = [("/p/a.blend", blend_with([], "")), ("/p/old/b.blend", blend_with([("//../wood.png", 1)], "")), ("/p/a.blend1", blend_with([], ""))]
+    let images: Vec<str> = ["/p/wood.png", "/p/ref/1.png", "/p/ref/2.png", "/p/ref/3.png", "/p/x_preview.png", "/p/leaf.png"]
+    let (_, out) = output_of(["--skip", "old/", "--skip", "ref/", "--skip", "*_preview.png", "--skip", "*.blend1", "/p"], blends, images)
+    assert found(out) == ["unused_texture leaf.png"] && out.contains("\"used\":1")
+    let (status, _) = output_of(["--skip", "*", "/p"], blends, images)
+    assert status == 0
+}
+
+test "needs a folder with .blend files" {
+    assert output_of(["/p"], [], ["/p/wood.png"]) == (2, "")
+    assert output_of(["/none"], [], ["/p/wood.png"]).0 == 99
+    let (status, out) = output_of(["/p"], [("/p/a.blend1", blend_with([], ""))], [])
+    assert status == 1 && found(out) == ["only_copy a.blend1"]
+}
+
+test "knows a backup by its number" {
+    for (name, want) in [("a.blend1", "a.blend"), ("x/A.BLEND32", "x/A.BLEND"), ("a.blend.blend2", "a.blend.blend")] { assert backup_of(name) == .Some(want.clone()) }
+    for name in ["a.blend", "a.blend1x", "a.blend@", "a.blend.1", "blend1", "a.blender1"] { assert backup_of(name).is_none() }
+}
+
+test "a folder that can't be listed stops the textures too" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/tex")?
+        std.sys.Fs.write("/p/a.blend", blend_with([], ""))?
+        std.sys.Fs.write("/p/tex/wood.png", [1u8])?
+        let tree = list_tree("/p")?
+        assert check("/p", "/p", tree, []).findings.len() == 1
+        tree.closed.push("secret")
+        tree.links.push("shared")
+        tree.others.push("gone.txt")
+        let r = check("/p", "/p", tree, ["secret"])
+        assert !r.textures_checked && r.findings.len() == 1 && r.findings[0].code == "unreadable_folder" && r.links == 1
+        let r = check("/p", "/p", tree, ["secret/"])
+        assert r.textures_checked && r.findings.len() == 1 && r.findings[0].code == "unused_texture" && r.not_searched == 1
+    }
+}
+
+test "a link to a folder is left alone, and a link to a file is a file" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/p/shared")?
+        std.sys.Fs.write("/p/a.png", [1u8])?
+        let tree = Tree {}
+        tree.add("/p", "", [
+            std.sys.DirEntry { name: "shared", kind: .Symlink, hidden: false },
+            std.sys.DirEntry { name: "a.png", kind: .Symlink, hidden: false },
+            std.sys.DirEntry { name: "b.png", kind: .File, hidden: false },
+        ])
+        assert tree.links == ["shared"] && tree.images == ["a.png", "b.png"] && tree.others.is_empty()
+    }
+}
+
+test "searches a large file to its end, but not one over the limit" {
+    provide { std.sys.MemFs } {
+        // The name lies across the first two pieces, and another one at the very end.
+        let bytes: Vec<u8> = Vec.filled(PIECE - 4, ' ')
+        bytes.push_bytes(std.bytes.of_str("wood.png"))
+        let more: Vec<u8> = Vec.filled(PIECE / 2, ' ')
+        bytes.push_bytes(more)
+        bytes.push_bytes(std.bytes.of_str("leaf.png"))
+        std.sys.Fs.write("/a.txt", bytes)?
+        let names = blend_files.Names.new(["wood.png", "leaf.png"])
+        assert search("/a.txt", mut names, bytes.len()) && names.finish() == [0, 1]
+        assert !search("/a.txt", mut names, bytes.len() - 1) && names.finish().is_empty()
+        assert !search("/none.txt", mut names, 10)
+    }
+}
+
+test "images that are only a number are grouped too" {
+    let (_, out) = output_of(["/p"], [("/p/m.blend", blend_with([], ""))], ["/p/1.png", "/p/2.png", "/p/4.png"])
+    assert out.contains("\"path\":\"#.png\",\"numbers\":\"1-2, 4\",\"files\":3")
+}
+
+test "a folder can be written in two ways" {
+    let s = Sweep.new("//server/share/p", "Z:\\P\\", ["tex/a.png", "tex/b.png", "c.png"])
+    s.use_path("z:/p/tex/A.png", .File)
+    s.use_path("//Server/share/p/tex/b.png", .File)
+    s.use_path("Z:/pp/c.png", .File)
+    assert s.count_used() == 2
+}

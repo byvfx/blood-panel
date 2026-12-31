@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Runs every check and packs the seven programs into a zip for a GitHub release. It publishes nothing.
+    Runs every check and packs the eight programs into a zip for a GitHub release. It publishes nothing.
 .DESCRIPTION
     Needs the same programs as check.ps1. The zip runs on any 64-bit Intel or AMD processor, with or without AVX2.
 .EXAMPLE

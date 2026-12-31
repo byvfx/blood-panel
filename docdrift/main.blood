@@ -62,7 +62,7 @@ pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio, upkeep.Git, Help
     let found: Vec<upkeep.Finding> = []
     let checked: u64 = 0
     for path in files {
-        if !std.text.lower(path).ends_with(".md") || upkeep.matches_any(args.skip, path) { continue }
+        if !std.text.lower(path).ends_with(".md") || patterns.matches_any(args.skip, path) { continue }
         let text = std.sys.Fs.read_text(std.path.join(repo, path)) catch {
             // Deleted in the working folder but not in git yet.
             std.sys.IoError { kind: .NotFound, .. } => continue,

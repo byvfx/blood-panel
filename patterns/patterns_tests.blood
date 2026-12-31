@@ -1,0 +1,36 @@
+namespace patterns
+
+test "patterns match names, folders and whole paths" {
+    assert matches("*.exr", "a/b/plate.exr")
+    assert matches("plate.exr", "a/b/plate.exr")
+    assert !matches("plate.exr", "a/b/my_plate.exr")
+    assert matches("tests/", "tests/data/plate.exr")
+    assert !matches("tests/", "my_tests/plate.exr")
+    assert matches("*/data/*.exr", "tests/data/plate.exr")
+    assert !matches("data/*.exr", "tests/data/plate.exr")
+    assert matches("a*b*c", "aXbXbXc")
+    assert !matches("a*b*c", "aXbXbX")
+    assert matches("*", "")
+    assert !matches("", "a")
+}
+
+test "a pattern made from a name by replacing a piece with a star still matches" (seed: u64, mut random: std.Tape) {
+    let name = ""
+    for _ in 0..random.pick(12) + 1 { name.push(if random.pick(2) == 0 { "a" } else { "b" }) }
+    let from = random.pick(name.len())
+    let to = from + random.pick(name.len() - from + 1)
+    let pattern = "${name[0..from]}*${name[to..name.len()]}"
+    assert matches(pattern, name)
+    assert !matches("${pattern}c", name)
+}
+
+test "knows a path in a cache folder" {
+    for p in ["node_modules/a.js", "a/__pycache__/", "a/.venv/b/c"] { assert in_cache(p) }
+    for p in ["data/", "node_modules", "src/venv/a", ""] { assert !in_cache(p) }
+}
+
+test "one matching pattern out of many is enough" {
+    let list: Vec<str> = ["*.exr", "tests/", "a.txt"]
+    for path in ["x/b.exr", "tests/c.py", "a.txt"] { assert matches_any(list, path) }
+    assert !matches_any(list, "b.txt") && !matches_any([], "a.txt")
+}

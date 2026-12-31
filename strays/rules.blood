@@ -26,7 +26,7 @@ pub fn find_strays(files: Vec<File>, ignored: Vec<str>, allow: Vec<str>, max_siz
     for p in ignored { let _ = ignored_set.insert(p.clone()) }
     let found: Vec<upkeep.Finding> = []
     for f in files {
-        if upkeep.matches_any(allow, f.path) { continue }
+        if patterns.matches_any(allow, f.path) { continue }
         if kind_of(f.path, paths) is .Some(k) {
             found.push(upkeep.Finding { code: k.0, path: f.path.clone(), message: k.1 })
         } else if ignored_set.contains(f.path) {
@@ -42,15 +42,15 @@ pub fn find_strays(files: Vec<File>, ignored: Vec<str>, allow: Vec<str>, max_siz
 /// The most serious kind that fits the name.
 priv fn kind_of(path: str, all: Set<str>) -> Option<(str, str)> {
     let lower = std.text.lower(path)
-    let name = upkeep.file_name(lower)
-    if upkeep.matches_any(SECRETS, name) && !TEMPLATES.contains(name) {
+    let name = patterns.file_name(lower)
+    if patterns.matches_any(SECRETS, name) && !TEMPLATES.contains(name) {
         return .Some(("secret_name", "The name suggests a password, key or token. Check what is inside."))
     }
-    if upkeep.in_cache(lower) || in_cargo_target(path, all) {
+    if patterns.in_cache(lower) || in_cargo_target(path, all) {
         return .Some(("build_output", "This is in a folder that a tool generates."))
     }
     if ends_with_any(name, COMPILED) { return .Some(("build_output", "This looks like a compiled file.")) }
-    if upkeep.matches_any(BACKUPS, name) || is_houdini_backup(name) {
+    if patterns.matches_any(BACKUPS, name) || is_houdini_backup(name) {
         return .Some(("backup_file", "This looks like a backup or temporary copy."))
     }
     if SYSTEM.contains(name) { return .Some(("system_file", "The operating system made this file.")) }

@@ -1,0 +1,37 @@
+namespace blendsweep
+
+/// Finds textures that no Blender file uses, and old backups.
+@derive(cli.Command)
+@cli.Command(name: "blendsweep", version: "0.3.0", after_help: "Reads every .blend file in a folder and everything below it, and reports as JSON:\n  unused_texture     no .blend file here loads this image, and no file here mentions its name\n  maybe_unused       no .blend file here loads this image, but some file mentions its name\n  old_backup         a .blend1 file whose original is still there\n  only_copy          a .blend1 file whose original is gone\n  unreadable_blend   while there is one of these, no texture is called unused\n  unreadable_folder  the same\n\nIt never changes or deletes anything. Give it the top folder of a project: a .blend file outside the folder\ncan use textures inside it, and blendsweep would not know.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  blendsweep D:\\projects\\robot\n  blendsweep --skip \"references/\" --skip \"*_preview.png\" D:\\projects\\robot\n")
+pub struct Args {
+    @cli.Command(help: "Don't report files matching this pattern (repeatable); * is any text, and a pattern without / is a file name", value_name: "PATTERN")
+    skip: Vec<str>,
+    @cli.Command(positional: true, help: "Project folder (default: the current folder)", value_name: "FOLDER")
+    folder: Option<str>,
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        run(cli.parse<Args>(std.os.args())?)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("blendsweep: $kind $path")
+            2
+        },
+        u => cli.report(u),
+    }
+}
+
+pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let given = (args.folder ?? ".").replace("\\", "/")
+    let root = std.sys.Fs.resolve(given)?.replace("\\", "/")
+    let tree = list_tree(root)?
+    for link in tree.links { std.sys.Stdio.eprintln("blendsweep: did not look in $link, because it is a link to another folder") }
+    if tree.blends.is_empty() && tree.backups.is_empty() {
+        std.sys.Stdio.eprintln("blendsweep: no .blend files in $root, so every texture would look unused. Give it the top folder of a project")
+        return 2
+    }
+    let report = check(root, given, tree, args.skip)
+    std.sys.Stdio.write_out(report_json(report))?
+    if report.findings.is_empty() { 0 } else { 1 }
+}

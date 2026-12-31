@@ -51,7 +51,7 @@ pub fn run(args: Args) -> u8
     let files = upkeep.nul_split(upkeep.Git.run(repo, ["ls-files", "-z", "-co", "--exclude-standard", "--deduplicate"])?)
     let all: Vec<Breakage> = []
     for f in files {
-        if !is_target(f) || (!args.only.is_empty() && !upkeep.matches_any(args.only, f)) { continue }
+        if !is_target(f) || (!args.only.is_empty() && !patterns.matches_any(args.only, f)) { continue }
         let text = std.sys.Fs.read_text(std.path.join(repo, f)) catch { std.sys.IoError { .. } | std.Malformed { .. } => continue }
         all.append_move(find_breakages(f, text))
     }

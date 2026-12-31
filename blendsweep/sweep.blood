@@ -1,0 +1,224 @@
+/// Decides which images nobody needs. People delete files because of this, so when in doubt it says "maybe" or nothing.
+namespace blendsweep
+
+/// An image on disk.
+pub struct Picture {
+    /// Below the folder that is swept, with `/`.
+    pub path: str,
+    /// A .blend file loads it.
+    pub used: bool = false,
+    /// It lies where a scene puts its renders.
+    pub render: bool = false,
+    /// The first file that has its name somewhere in it.
+    pub seen_in: Option<str> = .None,
+}
+
+pub struct Finding {
+    pub code: str,
+    /// Numbered images share one finding, with `#` for the number.
+    pub path: str,
+    pub message: str,
+    /// The files this is about, below the folder that is swept.
+    pub files: Vec<str>,
+    /// What `#` stands for, such as `1001-1096`.
+    pub numbers: Option<str> = .None,
+    pub bytes: u64 = 0,
+}
+
+pub struct Sweep {
+    /// The folder, in full.
+    priv root: str,
+    /// Another way to write it, such as a mapped drive. Empty if there is none.
+    priv alias: str,
+    pub pictures: Vec<Picture>,
+    /// The pictures in each folder, by its full path in lower case.
+    priv folders: Map<str, Vec<u64>>,
+}
+
+pub fn Sweep.new(root: str, alias: str, paths: Vec<str>) -> Sweep {
+    let s = Sweep { root: comparable(root), alias: comparable(alias), pictures: [], folders: Map.new() }
+    for i in 0..paths.len() {
+        s.pictures.push(Picture { path: paths[i].clone() })
+        let folder = split_path("${s.root}/${comparable(paths[i])}").0
+        let there = (s.folders.lookup(folder) ?? []).clone()
+        there.push(i)
+        s.folders.insert(folder, there)
+    }
+    s
+}
+
+/// Windows doesn't tell upper case from lower case in file names.
+priv fn comparable(path: str) -> str {
+    let out = std.text.lower(path.replace("\\", "/"))
+    if out.ends_with("/") { out[0..out.len() - 1].clone() } else { out }
+}
+
+priv fn split_path(path: str) -> (str, str) {
+    let at = path.rfind("/") ?? return ("", path.clone())
+    (path[0..at].clone(), path[at + 1..].clone())
+}
+
+/// The pictures in the folder of `full`, and the name at its end.
+priv fn Sweep.beside(s: Sweep, full: str) -> (Vec<u64>, str) {
+    let path = std.text.lower(full.replace("\\", "/"))
+    if !s.alias.is_empty() && path.starts_with("${s.alias}/") { path = "${s.root}${path[s.alias.len()..]}" }
+    let (folder, name) = split_path(path)
+    ((s.folders.lookup(folder) ?? []).clone(), name)
+}
+
+/// A .blend file loads this path. For a sequence that means all of its frames, and for tiles all tiles.
+pub fn Sweep.use_path(mut s: Sweep, full: str, source: blend.Source) {
+    let (there, name) = s.beside(full)
+    for i in there {
+        let other = std.text.lower(patterns.file_name(s.pictures[i].path))
+        let fits = match source {
+            .Sequence => frame_of(other) == frame_of(name),
+            .Tiles => blend_files.is_tile(name, other),
+            .File | .Movie => other == name,
+        }
+        if fits { s.pictures[i].used = true }
+    }
+}
+
+/// A scene puts its renders at this path. Blender replaces `#` with the frame number, or else adds it at the end.
+pub fn Sweep.output_path(mut s: Sweep, full: str) {
+    let (there, name) = s.beside(full)
+    let before = name.clone()
+    let after = ""
+    if name.contains("#") {
+        let last = name.rfind("#") ?? 0
+        let first = last
+        while first > 0 && name.byte(first - 1) == '#' { first -= 1 }
+        before = name[0..first].clone()
+        after = name[last + 1..].clone()
+    }
+    for i in there {
+        let other = std.text.lower(patterns.file_name(s.pictures[i].path))
+        if !other.starts_with(before) { continue }
+        let rest = other[before.len()..].clone()
+        let digits: u64 = 0
+        while digits < rest.len() && std.text.is_ascii_digit(rest.byte(digits)) { digits += 1 }
+        let end = rest[digits..].clone()
+        if digits == 0 || !end.starts_with(after) { continue }
+        let ending = end[after.len()..]
+        if ending.is_empty() || ending.starts_with(".") { s.pictures[i].render = true }
+    }
+}
+
+/// `file` has the names of these pictures somewhere in it.
+pub fn Sweep.see(mut s: Sweep, places: Vec<u64>, file: str) {
+    for i in places { if s.pictures[i].seen_in.is_none() { s.pictures[i].seen_in = .Some(file.clone()) } }
+}
+
+pub fn Sweep.count_used(s: Sweep) -> u64 {
+    let n: u64 = 0
+    for p in s.pictures { if p.used { n += 1 } }
+    n
+}
+
+pub fn Sweep.count_renders(s: Sweep) -> u64 {
+    let n: u64 = 0
+    for p in s.pictures { if p.render && !p.used { n += 1 } }
+    n
+}
+
+/// Pictures that no .blend file loads: first the ones that nothing mentions, then the doubtful ones.
+pub fn Sweep.findings(s: Sweep) -> Vec<Finding> {
+    let groups: Map<str, Vec<u64>> = Map.new()
+    let order: Vec<str> = []
+    for i in 0..s.pictures.len() {
+        let key = series_of(s.pictures[i].path) ?? s.pictures[i].path
+        let members = (groups.lookup(key) ?? []).clone()
+        if members.is_empty() { order.push(key.clone()) }
+        members.push(i)
+        groups.insert(key, members)
+    }
+    order.sort()
+    let sure: Vec<Finding> = []
+    let doubtful: Vec<Finding> = []
+    for key in order {
+        let members = (groups.lookup(key) ?? []).clone()
+        // `wood1.png` and `wood2.png` are more likely two textures than two frames.
+        let sets: Vec<(str, Vec<u64>)> = if members.len() < 3 {
+            [(s.pictures[i].path.clone(), [i]) for i in members]
+        } else {
+            [(key.clone(), members)]
+        }
+        for one_set in sets {
+            let path = one_set.0.clone()
+            let set = one_set.1.clone()
+            let left = [s.pictures[i].path.clone() for i in set if !s.pictures[i].used && !s.pictures[i].render]
+            if left.is_empty() { continue }
+            let seen_in: Option<str> = .None
+            // One name is enough: a program that names the first frame may well read them all.
+            for i in set { if seen_in.is_none() && !s.pictures[i].used { seen_in = s.pictures[i].seen_in.clone() } }
+            let one = left.len() == 1
+            let numbers: Option<str> = if set.len() < 3 { .None } else { .Some(ranges(left)) }
+            let what = if one { "this image" } else { "these ${left.len()} images" }
+            if seen_in is .Some(file) {
+                let name = if one { "its name is in it" } else { "a name from this set is in it" }
+                doubtful.push(Finding {
+                    code: "maybe_unused", path, files: left, numbers,
+                    message: "No .blend file here loads $what, but look at $file first: $name.",
+                })
+            } else {
+                let names = if one { "its name" } else { "their names" }
+                sure.push(Finding {
+                    code: "unused_texture", path, files: left, numbers,
+                    message: "No .blend file here loads $what, and no file here mentions $names.",
+                })
+            }
+        }
+    }
+    sure.append_move(move doubtful)
+    sure
+}
+
+/// `a/wood.#.png` for `a/wood.1001.png`: images whose names differ only in a number at the end.
+priv fn series_of(path: str) -> Option<str> {
+    let dot = path.rfind(".") ?? return .None
+    let from = dot
+    while from > 0 && std.text.is_ascii_digit(path.byte(from - 1)) { from -= 1 }
+    if from == dot { return .None }
+    .Some("${path[0..from]}#${path[dot..]}")
+}
+
+/// The numbers at the end of these names, with a dash for a run: `1001-1003, 1007`.
+priv fn ranges(paths: Vec<str>) -> str {
+    let numbers: Vec<(u64, str)> = []
+    for p in paths {
+        let dot = p.rfind(".") ?? continue
+        let from = dot
+        while from > 0 && std.text.is_ascii_digit(p.byte(from - 1)) { from -= 1 }
+        numbers.push((std.num.parse_u64(p[from..dot]) ?? std.u64.MAX, p[from..dot].clone()))
+    }
+    numbers.sort()
+    let parts: Vec<str> = []
+    let i: u64 = 0
+    while i < numbers.len() {
+        let j = i
+        while j + 1 < numbers.len() && numbers[j + 1].0 - numbers[j].0 == 1 { j += 1 }
+        parts.push(if i == j { numbers[i].1.clone() } else { "${numbers[i].1}-${numbers[j].1}" })
+        i = j + 1
+    }
+    std.text.join(parts, ", ")
+}
+
+/// Blender takes the last number in a name as the frame, also in `shot_0001_left.png`.
+priv fn frame_of(name: str) -> (str, str) {
+    let end = name.rfind(".") ?? name.len()
+    while end > 0 && !std.text.is_ascii_digit(name.byte(end - 1)) { end -= 1 }
+    let from = end
+    while from > 0 && std.text.is_ascii_digit(name.byte(from - 1)) { from -= 1 }
+    if from == end { return (name.clone(), "") }
+    (name[0..from].clone(), name[end..].clone())
+}
+
+/// The file that Blender made this backup of: `shot.blend` for `shot.blend1`.
+pub fn backup_of(path: str) -> Option<str> {
+    let at = std.text.ascii_lower_str(path).rfind(".blend") ?? return .None
+    let end = at + ".blend".len()
+    if end == path.len() { return .None }
+    for i in end..path.len() { if !std.text.is_ascii_digit(path.byte(i)) { return .None } }
+    .Some(path[0..end].clone())
+}

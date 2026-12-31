@@ -1,11 +1,11 @@
 # blood-panel
 
-Think of the blood panel you get at the doctor's: seven tests that tell you what's wrong. What you do about it is up to
+Think of the blood panel you get at the doctor's: eight tests that tell you what's wrong. What you do about it is up to
 you.
 
 [Blood](https://github.com/anomalyco/blood) is a brand-new programming language, and I was curious whether you could
-get real work done in it. So I built seven small command-line tools that I wanted anyway. Four of them check a git repo
-for the mess that piles up over time. The other three look after VFX files: image sequences and Blender scenes.
+get real work done in it. So I built eight small command-line tools that I wanted anyway. Four of them check a git repo
+for the mess that piles up over time. The other four look after VFX files: image sequences and Blender scenes.
 
 | Tool | What it finds |
 |---|---|
@@ -16,6 +16,7 @@ for the mess that piles up over time. The other three look after VFX files: imag
 | `exrpeek` | What is inside OpenEXR files, and which are broken or incomplete. Also works as an MCP server for agents |
 | `framegaps` | Missing frames in image sequences |
 | `blendpeek` | What is inside Blender files, and which textures and linked files are missing. Doesn't need Blender |
+| `blendsweep` | Textures in a project that no Blender file uses, and old `.blend1` backups |
 
 **New here?** Start with one of these. The [docs site](https://byvfx.github.io/blood-panel/) has the same pages, plus a
 rack of test tubes to click on.
@@ -76,7 +77,7 @@ blood build strays.main -o strays.exe
 The first build downloads four packages from the Blood project: three for the MCP server in `exrpeek`, and one that only
 the tests use.
 
-Want all seven? `pwsh tools/check.ps1` runs every test and builds them into `dist`. It takes about a minute, and also
+Want all eight? `pwsh tools/check.ps1` runs every test and builds them into `dist`. It takes about a minute, and also
 needs PowerShell 7 and Python 3.
 
 ## What the tools have in common
@@ -98,6 +99,7 @@ mutant --test "cargo test" --build "cargo check" --only "src/parse.rs"
 exrpeek --summary renders\shot010
 framegaps --text --range 1001-1040 renders\shot010
 blendpeek --pretty scenes\shot010.blend
+blendsweep --skip "references/" D:\projects\robot
 ```
 
 The four repo checkers use the current folder's repo unless you name another one.
@@ -107,13 +109,15 @@ The four repo checkers use the current folder's repo unless you name another one
 | Folder | What it is |
 |---|---|
 | `strays`, `docdrift`, `branchsweep`, `mutant` | The four repo checkers |
-| `upkeep` | What those four share: running git, path patterns and the JSON report |
+| `upkeep` | What those four share: running git and the JSON report |
+| `patterns` | Paths such as `*.exr` and `tests/`, for `--skip` and `--allow` |
 | `exrpeek` | The EXR command |
 | `exr` | The OpenEXR header parser behind it: no file access, no dependencies |
 | `exr_fixtures` | Builds small EXR files for tests |
 | `framegaps` | The frame finder |
-| `blendpeek` | The Blender file command |
+| `blendpeek`, `blendsweep` | The two Blender commands |
 | `blend` | The `.blend` parser behind it: no file access, no dependencies |
+| `blend_files` | What those two share: opening `.blend` files, and finding the files they use |
 | `blend_fixtures` | Builds small `.blend` files for tests |
 | `publish_gate` | An approval rule for work done by AI agents, with a proof in its tests. An example, not a tool |
 | `houdini_dll` | Noise that moves points, as a DLL for Houdini's Python. An example, not a tool |
@@ -134,10 +138,11 @@ such as the `hython` of Houdini 22:
 hython tools\compare_with_openexr.py dist\exrpeek.exe D:\renders
 ```
 
-If you touch the `.blend` parser, compare it with Blender itself. The script makes its own sample files:
+If you touch the `.blend` parser, compare it with Blender itself. The scripts make their own sample files:
 
 ```powershell
 blender --background --factory-startup --python-exit-code 1 --python tools\blender\compare_in_blender.py -- dist\blendpeek.exe
+blender --background --factory-startup --python-exit-code 1 --python tools\blender\compare_sweep_in_blender.py -- dist\blendsweep.exe
 ```
 
 If you touch the noise in `houdini_dll`, compare it with Rust and VEX inside Houdini. The first lines of

@@ -1,0 +1,2 @@
+/// `patterns`: paths that match `*.exr` or `tests/`, and folders that tools fill. It only looks at text.
+Package { name: "patterns" }

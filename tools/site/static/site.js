@@ -1,5 +1,5 @@
 {
-  // The rack: one report at a time. Without this script all seven are shown.
+  // The rack: one report at a time. Without this script all eight are shown.
   document.documentElement.classList.add('js');
   const tubes = [...document.querySelectorAll('.rack button')];
   const show = name => {

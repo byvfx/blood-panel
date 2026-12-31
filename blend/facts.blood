@@ -41,6 +41,8 @@ pub struct Scene {
     pub height: Option<i64>,
     /// Percent of `width` and `height` that is rendered.
     pub percentage: Option<i64>,
+    /// Where renders go, such as `//renders/shot_`. The frame number and the ending are added to it.
+    pub output: Option<str>,
 }
 
 @derive(Eq, Show)
@@ -181,5 +183,6 @@ priv fn scene(d: Dna, b: Block, current: u64) -> Scene {
         name: id_name(d, b), active: b.address == current, engine: d.text(b, "r.engine"),
         frame_start: d.int(b, "r.sfra"), frame_end: d.int(b, "r.efra"), fps,
         width: d.int(b, "r.xsch"), height: d.int(b, "r.ysch"), percentage: d.int(b, "r.size"),
+        output: d.text(b, "r.pic"),
     }
 }

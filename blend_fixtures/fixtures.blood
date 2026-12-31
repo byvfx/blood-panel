@@ -152,6 +152,7 @@ pub fn File.scene(mut f: File, name: str, address: u64) {
     data.push_u16_le(24)
     data.push_u32_le(1.001f32.to_bits())
     data.push_bytes(text("CYCLES", 32))
+    data.push_bytes(text("//renders/shot_", 64))
     f.block("SC", "Scene", address, data)
 }
 
@@ -191,11 +192,11 @@ pub fn structs(layout: Layout) -> Vec<u8> {
         ("ListBase", 2 * p, [("void", "*first"), ("void", "*last")]),
         ("ID", id, [("void", "*next"), ("Library", "*lib"), ("char", "name[$label]")]),
         ("PackedFile", 4, [("int", "size")]),
-        ("RenderData", 56, [
+        ("RenderData", 120, [
             ("int", "sfra"), ("int", "efra"), ("int", "xsch"), ("int", "ysch"), ("short", "size"), ("short", "frs_sec"),
-            ("float", "frs_sec_base"), ("char", "engine[32]"),
+            ("float", "frs_sec_base"), ("char", "engine[32]"), ("char", "pic[64]"),
         ]),
-        ("Scene", id + 56, [("ID", "id"), ("RenderData", "r")]),
+        ("Scene", id + 120, [("ID", "id"), ("RenderData", "r")]),
         ("Object", id + 2 * p + 72, [
             ("ID", "id"), ("Object", "*parent"), ("float", "mat[4][4]"), ("void", "(*call)()"), ("short", "type"), ("char", "_pad[6]"),
         ]),

@@ -1,4 +1,4 @@
-"""Checks strays, docdrift, branchsweep and mutant on real repos, and framegaps on real folders, all made for the purpose.
+"""Checks strays, docdrift, branchsweep and mutant on real repos, and framegaps and blendsweep on real folders, all made for the purpose.
 
     python tools/verify_upkeep.py FOLDER_WITH_THE_EXES
 
@@ -7,6 +7,8 @@ stay quiet once that is fixed, and leave every byte of the repo, .git included, 
 """
 import hashlib, json, os, pathlib, shutil, stat, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
+
+from sample_blend import blend
 
 EXES = pathlib.Path(sys.argv[1]).resolve()
 # In a git hook, variables such as GIT_DIR would send every git command here to the real repo.
@@ -284,15 +286,46 @@ def framegaps(base):
     check("framegaps left the folders untouched", fingerprint(base) == before)
 
 
+def blendsweep(base):
+    def ask(*args, cwd=base):
+        p = subprocess.run([str(EXES / "blendsweep.exe"), *map(str, args)], cwd=cwd, capture_output=True, text=True, encoding="utf-8")
+        return p.returncode, p.stdout, p.stderr
+
+    def codes(out): return [(f["code"], f["path"]) for f in json.loads(out)["findings"]]
+
+    project = base / "Projekt é"
+    put(project, {"a.blend": blend(["//tex\\Wood é.png", str(project / "tex/full.png")]), "sub/b.blend": blend(["//../tex/up.png"]), "a.blend1": blend([]),
+                  "load.py": 'x = "script.png"\n', **{f"tex/{n}.png": "x" for n in ("wood é", "full", "up", "script", "lost")}})
+    want = [("unused_texture", "tex/lost.png"), ("maybe_unused", "tex/script.png"), ("old_backup", "a.blend1")]
+    before = fingerprint(base)
+    code, out, _ = ask(project)
+    check("blendsweep finds the texture nobody uses", code == 1 and codes(out) == want and json.loads(out)["used"] == 3, (code, out))
+    for name, args, cwd in (("the current folder", [], project), ("a relative path", ["Projekt é"], base), ("a path in capitals", [str(project).upper()], base)):
+        code, out, _ = ask(*args, cwd=cwd)
+        check(f"blendsweep says the same for {name}", codes(out) == want, (code, out))
+    check("blendsweep left the project untouched", fingerprint(base) == before)
+    loop = project / "loop"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(loop), str(project)], check=True, capture_output=True)
+    code, out, err = ask(project)
+    loop.rmdir()
+    check("blendsweep doesn't follow a link in circles", codes(out) == want and json.loads(out)["links_not_followed"] == 1 and "loop" in err, (code, out, err))
+    put(project, {"half.blend": blend(["//tex/lost.png"])[:-900]})
+    code, out, _ = ask(project)
+    check("blendsweep calls nothing unused while a file is cut short", codes(out) == [("unreadable_blend", "half.blend"), ("old_backup", "a.blend1")], (code, out))
+    for name, target in (("without .blend files", project / "tex"), ("that is a file", project / "a.blend"), ("that isn't there", base / "none")):
+        code, out, err = ask(target)
+        check(f"blendsweep exits with 2 for a folder {name}", code == 2 and not out and err.startswith("blendsweep: "), (code, out, err))
+
+
 def main():
     base = pathlib.Path(tempfile.mkdtemp(prefix="verify-upkeep-")).resolve()
     try:
         folders = []
-        for part in (strays, docdrift, branchsweep, mutant, framegaps):
+        for part in (strays, docdrift, branchsweep, mutant, framegaps, blendsweep):
             folder = base / part.__name__
             folder.mkdir()
             folders.append((part, folder))
-        with ThreadPoolExecutor(5) as pool:
+        with ThreadPoolExecutor(6) as pool:
             for job in [pool.submit(part, folder) for part, folder in folders]:
                 job.result()
         outside = base / "nothing"

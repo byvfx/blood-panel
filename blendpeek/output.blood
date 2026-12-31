@@ -6,7 +6,7 @@ pub const SCHEMA_ID: str = "blendpeek/1"
 const MAX_ITEMS: u64 = 20
 
 /// One line for one file. `every_file` also lists the files that are where they should be.
-pub fn report_json(r: Report, every_file: bool) -> str {
+pub fn report_json(r: blend_files.Report, every_file: bool) -> str {
     let w = std.json.Writer.new()
     w.begin_object()
     w.field_str("schema", SCHEMA_ID)
@@ -44,7 +44,7 @@ pub fn report_json(r: Report, every_file: bool) -> str {
     w.finish()
 }
 
-priv fn write_details(mut w: std.json.Writer, c: Contents, d: blend.Details, every_file: bool) {
+priv fn write_details(mut w: std.json.Writer, c: blend_files.Contents, d: blend.Details, every_file: bool) {
     write_counts(mut w, "object_types", d.object_types)
     w.key("scenes")
     w.begin_array()
@@ -98,7 +98,7 @@ priv fn write_details(mut w: std.json.Writer, c: Contents, d: blend.Details, eve
     }
 }
 
-priv fn write_used(mut w: std.json.Writer, f: Used, with_status: bool) {
+priv fn write_used(mut w: std.json.Writer, f: blend_files.Used, with_status: bool) {
     w.begin_object()
     if with_status { w.field_str("status", status_name(f.status)) }
     w.field_str("kind", f.kind)
@@ -115,6 +115,6 @@ priv fn write_counts(mut w: std.json.Writer, name: str, counts: Vec<blend.Count>
     w.end_object()
 }
 
-priv fn status_name(s: Status) -> str {
+priv fn status_name(s: blend_files.Status) -> str {
     match s { .Found => "found", .Missing => "missing", .Packed => "packed" }
 }

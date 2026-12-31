@@ -91,10 +91,10 @@ test "no shortened copy ever looks healthy" {
         let framed = in_frames(small)
         for bytes in [small.clone(), std.compress.zstd.compress(small), std.compress.gzip.compress(small), framed.clone(), shot(.Old32)] {
             std.sys.Fs.write("/p/shot.blend", bytes)?
-            assert inspect("/p/shot.blend").is_healthy()
+            assert blend_files.inspect("/p/shot.blend").is_healthy()
             for cut in 0..bytes.len() {
                 std.sys.Fs.write("/p/shot.blend", bytes.view_of()[0..cut].to_vec())?
-                let r = inspect("/p/shot.blend")
+                let r = blend_files.inspect("/p/shot.blend")
                 // Without the 13 bytes of the table at its end, a file still has all its data, and Blender opens it.
                 assert r.is_healthy() == (bytes == framed && cut == framed.len() - 13)
                 // Nothing is said about files that can't be known.
@@ -145,31 +145,7 @@ test "a folder means its .blend files, without backups" {
     assert status == 1 && out.contains("no_blend_files") && out.lines().len() == 2
 }
 
-test "finds paths the way Blender means them" {
-    for (path, folder, want) in [
-        ("//tex/a.png", "/p", "/p/tex/a.png"), ("//..\\up\\a.png", "/p/shots", "/p/up/a.png"), ("//a.png", "", "a.png"),
-        ("/abs/a.png", "/p", "/abs/a.png"), ("a.png", "/p", "/p/a.png"), ("sub\\a.png", "", "sub/a.png"),
-    ] { assert resolve(path, folder) == want }
-}
-
-@target(os: "windows")
-test "finds Windows paths the way Blender means them" {
-    for (path, folder, want) in [
-        ("Z:\\tex\\a.png", "C:/p", "Z:/tex/a.png"), ("\\\\server\\share\\a.png", "C:/p", "//server/share/a.png"),
-        ("//..\\a.png", "C:\\p\\shots", "C:/p/a.png"), ("//a.png", "//server/share", "//server/share/a.png"),
-    ] { assert resolve(path, folder) == want }
-}
-
 test "numbered tiles count as found when one is there" {
-    for (pattern, name, want) in [
-        ("a.<UDIM>.png", "a.1001.png", true), ("a.<UDIM>.png", "A.1001.PNG", true), ("a.<UDIM>.png", "a.101.png", false),
-        ("a.<UDIM>.png", "a.10011.png", false), ("a.<UDIM>.png", "a.10x1.png", false), ("a.<UDIM>.png", "b.1001.png", false),
-        ("a.<UDIM>.png", "a.1001.jpg", false), ("a.<UDIM>.png", "a..png", false), ("a.<UVTILE>.png", "a.u1_v2.png", true),
-        ("a.<UVTILE>.png", "a.u10_v12.png", true), ("a.<UVTILE>.png", "a.1001.png", false), ("a.<UVTILE>.png", "a.u_v2.png", false),
-        ("a.<UVTILE>.png", "a.u1_v.png", false), ("a.<UVTILE>.png", "a.ux_v2.png", false), ("a.<UVTILE>.png", "a.u1_vx.png", false),
-        ("a.<UVTILE>.png", "a.x1_v2.png", false), ("a.png", "a.png", true), ("a.png", "b.png", false),
-    ] { assert is_tile(pattern, name) == want }
-
     let f = blend_fixtures.File.new(.New, "502")
     f.image("Tiles", "//tex/a.<UDIM>.png", 6, 0)
     assert output_of(["/p/s.blend"], [("/p/s.blend", f.finish()), ("/p/tex/a.1002.png", [1u8])]).0 == 0
@@ -181,9 +157,9 @@ test "numbered tiles count as found when one is there" {
     here.image("Tiles", "//a.<UDIM>.png", 6, 0)
     provide { std.sys.MemFs } {
         std.sys.Fs.write("s.blend", here.finish())?
-        assert !inspect("s.blend").is_healthy()
+        assert !blend_files.inspect("s.blend").is_healthy()
         std.sys.Fs.write("a.1001.png", [1u8])?
-        assert inspect("s.blend").is_healthy()
+        assert blend_files.inspect("s.blend").is_healthy()
     }
     // A path that names no file.
     let root = blend_fixtures.File.new(.New, "502")

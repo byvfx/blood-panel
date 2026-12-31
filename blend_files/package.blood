@@ -1,0 +1,7 @@
+/// `blend_files`: opens `.blend` files, packed or not, and finds the files they use on this computer.
+Package {
+    name: "blend_files"
+    deps: [Dep { name: "blend" }]
+    test_deps: [Dep { name: "blend_fixtures" }]
+    caps: [.Fs]
+}

@@ -1,0 +1,124 @@
+/// Searches any bytes for file names.
+namespace blend_files
+
+/// Finds out which names from a list turn up in a file, wherever they stand in it. It doesn't tell upper case from lower
+/// case, and takes a file in pieces of any size.
+pub struct Names {
+    /// Every spelling to look for, with the places in the list it stands for.
+    priv spellings: Map<Vec<u8>, Vec<u64>>,
+    priv lengths: Vec<u64>,
+    /// The endings, such as `png`.
+    priv endings: Vec<Vec<u8>>,
+    /// Bytes of a name before its last dot, at most.
+    priv longest: u64,
+    /// Bytes to look at after a dot: the longest ending.
+    priv after: u64,
+    /// For each name in the list, whether it was found.
+    priv seen: Vec<bool>,
+    /// The end of the last piece, because a name can be split over two.
+    priv tail: Vec<u8>,
+    /// Bytes of `tail` that have been searched.
+    priv done: u64,
+}
+
+/// Names without a dot are never found.
+pub fn Names.new(list: Vec<str>) -> Names {
+    let n = Names { spellings: Map.new(), lengths: [], endings: [], longest: 0, after: 0, seen: Vec.filled(list.len(), false), tail: [], done: 0 }
+    for i in 0..list.len() { for s in spellings(list[i]) { n.add(s.clone(), i) } }
+    n
+}
+
+pub fn Names.is_empty(n: Names) -> bool { n.lengths.is_empty() }
+
+priv fn Names.add(mut n: Names, move spelling: Vec<u8>, index: u64) {
+    let dot = std.bytes.rfind_byte(spelling, '.') ?? return
+    let ending = spelling[dot + 1..].to_vec()
+    if !n.lengths.contains(spelling.len()) { n.lengths.push(spelling.len()) }
+    n.longest = std.num.max(n.longest, dot)
+    n.after = std.num.max(n.after, ending.len())
+    if !n.endings.contains(ending) { n.endings.push(ending) }
+    let places = (n.spellings.lookup(spelling) ?? []).clone()
+    if !places.contains(index) { places.push(index) }
+    n.spellings.insert(move spelling, places)
+}
+
+/// As it is, as in a web address (`old%20wood.png`), and as one of a set of tiles (`wood.<UDIM>.png`).
+priv fn spellings(name: str) -> Vec<Vec<u8>> {
+    let plain = std.text.ascii_lower_str(name)
+    let escaped: Vec<u8> = []
+    for b in std.bytes.of_str(plain) {
+        if (is_name_byte(b) && b < 128) || b == '.' {
+            escaped.push(b)
+        } else {
+            escaped.push('%')
+            escaped.push(hex_digit(b >> 4))
+            escaped.push(hex_digit(b & 15))
+        }
+    }
+    let out: Vec<Vec<u8>> = [std.bytes.of_str(plain)]
+    if escaped != out[0] { out.push(escaped) }
+    let parts = plain.split(".")
+    for i in 0..parts.len() - 1 {
+        if parts[i].len() < 4 { continue }
+        let at = parts[i].len() - 4
+        if !parts[i].is_char_boundary(at) || parts[i].byte(at) != '1' || !all_digits(parts[i][at..]) { continue }
+        let tiles = [p.clone() for p in parts]
+        tiles[i] = "${parts[i][0..at]}<udim>"
+        out.push(std.bytes.of_str(std.text.join(tiles, ".")))
+    }
+    out
+}
+
+priv fn hex_digit(n: u8) -> u8 { if n < 10 { '0' + n } else { 'a' + (n - 10) } }
+
+/// Part of a word, so that `wood.png` isn't found in `darkwood.png`.
+priv fn is_name_byte(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' || b == '-' || b >= 128 }
+
+pub fn Names.look(mut n: Names, piece: [u8]) {
+    if n.is_empty() || piece.is_empty() { return }
+    let bytes = std.mem.replace(mut n.tail, [])
+    bytes.push_bytes(piece)
+    let end = bytes.len() - std.num.min(bytes.len(), n.after)
+    if n.done < end { n.search(bytes, n.done, end) }
+    let upto = std.num.max(n.done, end)
+    let keep = upto - std.num.min(upto, n.longest + 1)
+    n.done = upto - keep
+    n.tail = bytes[keep..].to_vec()
+}
+
+/// The places in the list that were found, in order. After this, the next file can begin.
+pub fn Names.finish(mut n: Names) -> Vec<u64> {
+    // Nothing comes after the last byte, so any dot can be judged.
+    let bytes = std.mem.replace(mut n.tail, [])
+    let end = bytes.len()
+    for _ in 0..n.after { bytes.push(0) }
+    n.search(bytes, n.done, end)
+    n.done = 0
+    let seen = std.mem.replace(mut n.seen, Vec.filled(n.seen.len(), false))
+    [i for i in 0..seen.len() if seen[i]]
+}
+
+/// Looks at every dot from `from` up to `to`. After `to` there are at least `n.after` more bytes.
+priv fn Names.search(mut n: Names, bytes: [u8], from: u64, to: u64) {
+    let at = from
+    loop {
+        at = std.bytes.find_byte(bytes, at, to, '.')
+        if at >= to { return }
+        for i in 0..n.endings.len() {
+            let end = at + 1 + n.endings[i].len()
+            // What follows doesn't matter: in a binary file, any byte can come right after a name.
+            if !same_letters(bytes[at + 1..end], n.endings[i]) { continue }
+            for length in n.lengths.clone() {
+                if length > end || (length < end && is_name_byte(bytes[end - length - 1])) { continue }
+                let word = [std.text.ascii_lower(b) for b in bytes[end - length..end]]
+                if n.spellings.lookup(word) is .Some(places) { for p in places { n.seen[p] = true } }
+            }
+        }
+        at += 1
+    }
+}
+
+priv fn same_letters(any: [u8], lower: [u8]) -> bool {
+    for i in 0..lower.len() { if std.text.ascii_lower(any[i]) != lower[i] { return false } }
+    true
+}
