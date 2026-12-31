@@ -1,6 +1,6 @@
 namespace exrpeek
 
-priv const VERSION: str = "0.2.0"
+priv const VERSION: str = "0.3.0"
 
 /// Reports what is inside OpenEXR files as JSON, without reading pixels.
 @derive(cli.Command)

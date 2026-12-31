@@ -2,7 +2,7 @@ namespace blendpeek
 
 /// Reports what is inside Blender files as JSON, without Blender.
 @derive(cli.Command)
-@cli.Command(name: "blendpeek", version: "0.2.0", after_help: "Output: one JSON object per line and per file.\nA folder means every .blend file directly inside it.\n\nExit codes: 0 every file is readable and complete, and all files it uses are there; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  blendpeek shot010.blend\n  blendpeek --files --pretty shot010.blend\n  blendpeek assets\\props\n")
+@cli.Command(name: "blendpeek", version: "0.3.0", after_help: "Output: one JSON object per line and per file.\nA folder means every .blend file directly inside it.\n\nExit codes: 0 every file is readable and complete, and all files it uses are there; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  blendpeek shot010.blend\n  blendpeek --files --pretty shot010.blend\n  blendpeek assets\\props\n")
 pub struct Args {
     @cli.Command(help: "List every file it uses, not only the missing ones")
     files: bool,

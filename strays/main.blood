@@ -2,7 +2,7 @@ namespace strays
 
 /// Finds files that shouldn't be in git.
 @derive(cli.Command)
-@cli.Command(name: "strays", version: "0.2.0", after_help: "Looks at the files git tracks, staged ones included, and reports build outputs, backups,\nsystem files, renders, names that look like secrets, ignored files and very large files.\nIt never changes the repo. In a subfolder it still checks the whole repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  strays\n  strays --allow \"tests/*.exr\" --max-mb 20 C:\\work\\game\n")
+@cli.Command(name: "strays", version: "0.3.0", after_help: "Looks at the files git tracks, staged ones included, and reports build outputs, backups,\nsystem files, renders, names that look like secrets, ignored files and very large files.\nIt never changes the repo. In a subfolder it still checks the whole repo.\n\nExit codes: 0 clean, 1 findings, 2 could not check.\n\nExamples:\n  strays\n  strays --allow \"tests/*.exr\" --max-mb 20 C:\\work\\game\n")
 pub struct Args {
     @cli.Command(help: "Leave out files matching this pattern (repeatable); * is any text, and a pattern without / is a file name", value_name: "PATTERN")
     allow: Vec<str>,
