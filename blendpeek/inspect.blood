@@ -1,0 +1,248 @@
+/// Reads a `.blend` file, packed or not, and looks for the files it uses.
+namespace blendpeek
+
+const READ: u64 = 1 << 16
+/// Most unpacked bytes held at once.
+const UNPACK: u64 = 1 << 20
+
+/// Why nothing could be reported about a file's contents.
+@derive(Eq, Show)
+pub struct Failure { pub code: str, pub message: str }
+
+@derive(Copy, Eq, Show)
+pub enum Status { Found, Missing, Packed }
+
+/// A file that the .blend file uses.
+@derive(Eq, Show)
+pub struct Used {
+    /// `library`, or a kind from `blend.External`.
+    pub kind: str,
+    pub name: str,
+    /// As Blender stores it.
+    pub path: str,
+    /// Where that is on this computer.
+    pub resolved: str,
+    pub status: Status,
+}
+
+pub struct Contents {
+    pub compression: str,
+    /// The file goes on to its end marker.
+    pub complete: bool,
+    pub facts: blend.Facts,
+    /// Libraries first, in the order of `facts`. Empty if the file is cut short.
+    pub files: Vec<Used>,
+}
+
+pub struct Report {
+    pub path: str,
+    pub file_size: u64,
+    pub contents: Result<Contents, Failure>,
+}
+
+/// Readable, not cut short, and every file it uses is there.
+pub fn Report.is_healthy(r: Report) -> bool {
+    match r.contents {
+        .Ok(c) => c.complete && c.count(.Missing) == 0,
+        .Err(_) => false,
+    }
+}
+
+pub fn Contents.count(c: Contents, status: Status) -> u64 {
+    let n: u64 = 0
+    for f in c.files { if f.status == status { n += 1 } }
+    n
+}
+
+pub fn inspect(path: str) -> Report needs { std.sys.Fs } {
+    let file_size: u64 = 0
+    let contents: Result<Contents, Failure> = try {
+        let fd = std.sys.Fs.open(path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        file_size = std.sys.Fs.size(fd)?
+        .Ok(read_contents(path, fd, file_size)?)
+    } catch {
+        std.sys.IoError { kind, .. } => .Err(io_failure(kind)),
+        Failure { code, message } => .Err(Failure { code, message }),
+        blend.Error.NotBlend => .Err(Failure { code: "not_blend", message: "This is not a .blend file: the first bytes are wrong." }),
+        blend.Error.Unsupported { reason } => .Err(Failure { code: "unsupported_version", message: "This is $reason." }),
+        blend.Error.Malformed { at, reason } => .Err(Failure { code: "damaged", message: "At byte $at, $reason." }),
+    }
+    Report { path: path.clone(), file_size, contents }
+}
+
+priv fn io_failure(kind: std.sys.IoKind) -> Failure {
+    match kind {
+        .NotFound => Failure { code: "not_found", message: "No file at this path." },
+        .Denied | .NotPermitted => Failure { code: "denied", message: "No permission to read this file." },
+        .UnexpectedEof => Failure {
+            code: "changed_while_reading",
+            message: "The file got shorter while it was being read. Try again once it is written.",
+        },
+        _ => Failure { code: "io_error", message: "Reading failed: $kind." },
+    }
+}
+
+priv fn read_contents(
+    path: str, fd: std.os.Fd, size: u64,
+) -> Contents needs { std.sys.Fs } fails { std.sys.IoError, Failure, blend.Error } {
+    if size == 0 { fail Failure { code: "empty_file", message: "The file is 0 bytes long." } }
+    let start = std.sys.Fs.read_exact_at(fd, 0, std.num.min(size, 4))?
+    let walker = blend.Walker.new()
+    let compression = "none"
+    let whole = true
+    if start == [0x28, 0xb5, 0x2f, 0xfd] {
+        compression = "zstd"
+        whole = unpack(fd, size, mut walker, true)?
+    } else if start.len() >= 2 && start[0..2] == [0x1f, 0x8b] {
+        compression = "gzip"
+        whole = unpack(fd, size, mut walker, false)?
+    } else {
+        walk(fd, size, mut walker)?
+    }
+    let facts = walker.facts()? ?? fail Failure { code: "truncated_header", message: "The file ends inside its header." }
+    let complete = whole && walker.is_done()
+    let files: Vec<Used> = []
+    if facts.details is .Some(d) {
+        let folder = (std.path.parent_view_in(std.path.host_flavor(), path) ?? "").clone()
+        for l in d.libraries { files.push(find("library", l.name, l.path, l.packed, false, folder)) }
+        for e in d.externals { files.push(find(e.kind, e.name, e.path, e.packed, e.source == .Tiles, folder)) }
+    }
+    Contents { compression, complete, facts, files }
+}
+
+/// Reads a file that isn't packed, and jumps over what the walker doesn't need.
+priv fn walk(fd: std.os.Fd, size: u64, mut w: blend.Walker) needs { std.sys.Fs } fails { std.sys.IoError, blend.Error } {
+    let at: u64 = 0
+    while at < size && !w.is_done() {
+        let jump = std.num.min(w.skippable(), size - at)
+        w.jump(jump)
+        at += jump
+        let n = std.num.min(READ, size - at)
+        w.push(std.sys.Fs.read_exact_at(fd, at, n)?)?
+        at += n
+    }
+}
+
+/// One of the two is used. An unused decoder holds next to nothing.
+priv struct Unpacker { is_zstd: bool, zstd: std.compress.zstd.Decoder, gzip: std.compress.gzip.Decoder }
+
+/// Decoders without a limit on the unpacked size, because `unpack` never holds much of it.
+priv fn Unpacker.new(is_zstd: bool) -> Unpacker {
+    let options = std.compress.zstd.DecodeOptions { max_out: std.u64.MAX, ..std.compress.zstd.DecodeOptions.standard() }
+    Unpacker {
+        is_zstd, zstd: std.compress.zstd.Decoder.with_options(options),
+        gzip: std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: std.u64.MAX }),
+    }
+}
+
+/// Unpacks a file a piece at a time. False means that the packed data ends too early.
+priv fn unpack(
+    fd: std.os.Fd, size: u64, mut w: blend.Walker, is_zstd: bool,
+) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Failure, blend.Error } {
+    let unpacker = Unpacker.new(is_zstd)
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < size {
+        let n = std.num.min(READ, size - at)
+        let packed = std.sys.Fs.read_exact_at(fd, at, n)?
+        at += n
+        let used: u64 = 0
+        loop {
+            let (taken, made) = unpacker.step(packed[used..], mut out)?
+            used += taken
+            w.push(out)?
+            out.clear()
+            if used == n && made == 0 { break }
+        }
+    }
+    let whole = unpacker.finish(mut out)?
+    w.push(out)?
+    whole
+}
+
+/// Returns how many bytes it took, and how many it added to `out`.
+priv fn Unpacker.step(mut u: Unpacker, packed: [u8], mut out: Vec<u8>) -> (u64, u64) fails { Failure } {
+    if u.is_zstd {
+        try { u.zstd.push_bounded(packed, UNPACK, mut out)? } catch { e => fail broken_packing("$e") }
+    } else {
+        try { u.gzip.push_bounded(packed, UNPACK, mut out)? } catch { e => fail broken_packing("$e") }
+    }
+}
+
+/// False means that the packed data ends too early.
+priv fn Unpacker.finish(mut u: Unpacker, mut out: Vec<u8>) -> bool fails { Failure } {
+    let _ = if u.is_zstd {
+        try { u.zstd.finish_reuse(mut out)? } catch { std.compress.zstd.Error.Truncated => return false, e => fail broken_packing("$e") }
+    } else {
+        try { u.gzip.finish(mut out)? } catch { std.compress.gzip.Error.Truncated => return false, e => fail broken_packing("$e") }
+    }
+    true
+}
+
+priv fn broken_packing(what: str) -> Failure {
+    Failure { code: "damaged", message: "The compressed data is broken ($what)." }
+}
+
+priv fn find(kind: str, name: str, path: str, packed: bool, tiles: bool, folder: str) -> Used needs { std.sys.Fs } {
+    let resolved = resolve(path, folder)
+    let status: Status = if packed {
+        .Packed
+    } else if if tiles { any_tile(resolved) } else { is_there(resolved) } {
+        .Found
+    } else {
+        .Missing
+    }
+    Used { kind: kind.clone(), name: name.clone(), path: path.clone(), resolved, status }
+}
+
+/// `//` at the start of a path means the folder of the .blend file. Blender on Windows stores `//tex\wood.png`.
+/// The answer has forward slashes, which Windows understands too.
+pub fn resolve(path: str, folder: str) -> str {
+    let relative = path.starts_with("//")
+    let plain = path.replace("\\", "/")
+    if relative { plain = plain[2..].clone() }
+    let host = std.path.host_flavor()
+    if folder.is_empty() || (!relative && std.path.is_abs_in(host, plain)) { return plain }
+    std.path.normalize_in(host, std.path.join(folder, plain)).replace("\\", "/")
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    // A file that may not be looked at is there.
+    std.sys.Fs.exists(path) catch { std.sys.IoError { kind, .. } => kind is .Denied | .NotPermitted }
+}
+
+/// `wood.<UDIM>.png` stands for `wood.1001.png`, `wood.1002.png` and so on. One of them is enough.
+priv fn any_tile(path: str) -> bool needs { std.sys.Fs } {
+    let pattern = std.path.file_name(path) catch { NotFound { .. } => return false }
+    let folder = std.path.parent(path) catch { NotFound { .. } => "." }
+    // Without a folder in the path, it is the current one.
+    if folder.is_empty() { folder = "." }
+    let entries = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return false }
+    for e in entries { if e.kind != .Dir && is_tile(pattern, e.name) { return true } }
+    false
+}
+
+/// Windows doesn't tell upper case from lower case in file names, so neither does this.
+pub fn is_tile(pattern: str, name: str) -> bool {
+    let p = std.text.lower(pattern)
+    let n = std.text.lower(name)
+    for mark in ["<udim>", "<uvtile>"] {
+        let at = p.find(mark) ?? continue
+        let before = p[0..at].clone()
+        let after = p[at + mark.len()..].clone()
+        // The shortest tile is four digits.
+        if n.len() < before.len() + after.len() + 4 || !n.starts_with(before) || !n.ends_with(after) { return false }
+        let tile = n[before.len()..n.len() - after.len()]
+        if mark == "<udim>" { return tile.len() == 4 && all_digits(tile) }
+        // `u1_v2`
+        let v = tile.find("_v") ?? return false
+        return tile.starts_with("u") && v > 1 && v + 2 < tile.len() && all_digits(tile[1..v]) && all_digits(tile[v + 2..])
+    }
+    p == n
+}
+
+priv fn all_digits(s: str) -> bool {
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    true
+}

@@ -1,11 +1,11 @@
 # blood-panel
 
-Think of the blood panel you get at the doctor's: six tests that tell you what's wrong. What you do about it is up to
+Think of the blood panel you get at the doctor's: seven tests that tell you what's wrong. What you do about it is up to
 you.
 
 [Blood](https://github.com/anomalyco/blood) is a brand-new programming language, and I was curious whether you could
-get real work done in it. So I built six small command-line tools that I wanted anyway. Four of them check a git repo
-for the mess that piles up over time. The other two look after VFX image sequences.
+get real work done in it. So I built seven small command-line tools that I wanted anyway. Four of them check a git repo
+for the mess that piles up over time. The other three look after VFX files: image sequences and Blender scenes.
 
 | Tool | What it finds |
 |---|---|
@@ -13,8 +13,9 @@ for the mess that piles up over time. The other two look after VFX image sequenc
 | `docdrift` | Docs that no longer match the repo: broken links, unmentioned folders, flags that don't exist |
 | `branchsweep` | Leftover branches, worktrees and stashes, most with a git command to deal with them |
 | `mutant` | Code your tests don't really check, by breaking it on purpose in a copy |
-| `exrpeek` | What is inside OpenEXR files, and which are broken or incomplete |
+| `exrpeek` | What is inside OpenEXR files, and which are broken or incomplete. Also works as an MCP server for agents |
 | `framegaps` | Missing frames in image sequences |
+| `blendpeek` | What is inside Blender files, and which textures and linked files are missing. Doesn't need Blender |
 
 **New here?** Start with one of these. The [docs site](https://byvfx.github.io/blood-panel/) has the same pages, plus a
 rack of test tubes to click on.
@@ -72,9 +73,10 @@ Then clone this repo and build a tool:
 blood build strays.main -o strays.exe
 ```
 
-The first build downloads one package from the Blood project, which only the tests use.
+The first build downloads four packages from the Blood project: three for the MCP server in `exrpeek`, and one that only
+the tests use.
 
-Want all six? `pwsh tools/check.ps1` runs every test and builds them into `dist`. It takes about a minute, and also
+Want all seven? `pwsh tools/check.ps1` runs every test and builds them into `dist`. It takes about a minute, and also
 needs PowerShell 7 and Python 3.
 
 ## What the tools have in common
@@ -82,7 +84,7 @@ needs PowerShell 7 and Python 3.
 - **They only report.** None of them will edit or delete anything in the repo or folder you point it at.
 - **They print JSON** on standard output, and problems with running them on standard error.
 - **Exit codes:** 0 means nothing found, 1 means findings, and 2 means it could not check or was used wrongly. `exrpeek`
-  also uses 1 for a file it can't read.
+  and `blendpeek` also use 1 for a file they can't read.
 - **They stay offline**, and don't let git download anything either.
 - **They explain themselves.** Every option is in `--help`.
 
@@ -95,6 +97,7 @@ branchsweep --days 30
 mutant --test "cargo test" --build "cargo check" --only "src/parse.rs"
 exrpeek --summary renders\shot010
 framegaps --text --range 1001-1040 renders\shot010
+blendpeek --pretty scenes\shot010.blend
 ```
 
 The four repo checkers use the current folder's repo unless you name another one.
@@ -109,6 +112,9 @@ The four repo checkers use the current folder's repo unless you name another one
 | `exr` | The OpenEXR header parser behind it: no file access, no dependencies |
 | `exr_fixtures` | Builds small EXR files for tests |
 | `framegaps` | The frame finder |
+| `blendpeek` | The Blender file command |
+| `blend` | The `.blend` parser behind it: no file access, no dependencies |
+| `blend_fixtures` | Builds small `.blend` files for tests |
 | `publish_gate` | An approval rule for work done by AI agents, with a proof in its tests. An example, not a tool |
 | `houdini_dll` | Noise that moves points, as a DLL for Houdini's Python. An example, not a tool |
 | `docs` | The guides, and the test with AI models |
@@ -126,6 +132,12 @@ such as the `hython` of Houdini 22:
 
 ```powershell
 hython tools\compare_with_openexr.py dist\exrpeek.exe D:\renders
+```
+
+If you touch the `.blend` parser, compare it with Blender itself. The script makes its own sample files:
+
+```powershell
+blender --background --factory-startup --python-exit-code 1 --python tools\blender\compare_in_blender.py -- dist\blendpeek.exe
 ```
 
 If you touch the noise in `houdini_dll`, compare it with Rust and VEX inside Houdini. The first lines of

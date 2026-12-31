@@ -2,7 +2,11 @@
 Package {
     name: "exrpeek"
     entry: "exrpeek.main"
-    deps: [Dep { name: "exr" }]
+    deps: [
+        Dep { name: "exr" }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
+    ]
     test_deps: [Dep { name: "exr_fixtures" }]
     caps: [.Env, .Fs, .Stdio]
 }

@@ -1,0 +1,185 @@
+/// What a file's blocks mean.
+namespace blend
+
+@derive(Copy, Eq, Show)
+pub enum Source { File, Sequence, Movie, Tiles }
+
+/// A file on disk that this one uses, such as a texture.
+@derive(Eq, Show)
+pub struct External {
+    /// `image`, `movie_clip`, `sound`, `font`, `volume` or `cache`.
+    pub kind: str,
+    pub name: str,
+    /// As Blender stores it. `//` at the start means the folder of the .blend file.
+    pub path: str,
+    pub source: Source,
+    /// A copy is inside the .blend file, so the file on disk isn't needed.
+    pub packed: bool,
+}
+
+/// Another .blend file that this one takes things from.
+@derive(Eq, Show)
+pub struct Library {
+    pub name: str,
+    pub path: str,
+    /// What this file takes is inside it, so the library itself isn't needed.
+    pub packed: bool,
+    /// What this file takes, such as `objects/Chair`. Never empty, because Blender ignores a library that nothing uses.
+    pub items: Vec<str>,
+}
+
+@derive(Eq, Show)
+pub struct Scene {
+    pub name: str,
+    /// The one that was open when the file was saved.
+    pub active: bool,
+    pub engine: Option<str>,
+    pub frame_start: Option<i64>,
+    pub frame_end: Option<i64>,
+    pub fps: Option<f64>,
+    pub width: Option<i64>,
+    pub height: Option<i64>,
+    /// Percent of `width` and `height` that is rendered.
+    pub percentage: Option<i64>,
+}
+
+@derive(Eq, Show)
+pub struct Count { pub name: str, pub count: u64 }
+
+/// What only the file's own map can tell. A file that is cut short has lost its map, which is at the end.
+@derive(Eq, Show)
+pub struct Details {
+    /// Goes with the version: 44 in 5.2.44.
+    pub subversion: Option<i64>,
+    /// The oldest Blender that opens this file without losing anything.
+    pub min_version: Option<str>,
+    pub scenes: Vec<Scene>,
+    pub object_types: Vec<Count>,
+    pub externals: Vec<External>,
+    pub libraries: Vec<Library>,
+}
+
+@derive(Eq, Show)
+pub struct Facts {
+    pub version: str,
+    /// How many of each kind of data-block, up to where the file ends.
+    pub contents: Vec<Count>,
+    /// `None` if the file ends before its map.
+    pub details: Option<Details>,
+}
+
+/// What the blocks so far say, or `None` if not even the header is there.
+pub fn Walker.facts(w: Walker) -> Option<Facts> fails { Error } {
+    if w.version == 0 {
+        let seen = std.num.min(w.held.len(), 7)
+        if w.held[0..seen] != std.bytes.of_str("BLENDER")[0..seen] { fail .NotBlend }
+        return .None
+    }
+    let contents: Vec<Count> = []
+    for k in KINDS {
+        if w.counts.lookup(k.0) is .Some(count) { contents.push(Count { name: k.1.clone(), count }) }
+    }
+    let map: Option<Dna> = .None
+    for b in w.blocks { if b.code == "DNA1" { map = .Some(Dna.parse(b.data, w.pointer)?) } }
+    let details: Option<Details> = match map {
+        .Some(d) => .Some(w.details(d)),
+        .None => {
+            if w.is_done() { fail .Malformed { at: w.at, reason: "the file has no map of its structs" } }
+            .None
+        },
+    }
+    .Some(Facts { version: version_name(w.version), contents, details })
+}
+
+priv fn Walker.details(w: Walker, d: Dna) -> Details {
+    let out = Details { subversion: .None, min_version: .None, scenes: [], object_types: [], externals: [], libraries: [] }
+    let current: u64 = 0
+    let types: Map<i64, u64> = Map.new()
+    let library_at: Map<u64, u64> = Map.new()
+    for b in w.blocks {
+        match b.code {
+            "GLOB" => {
+                out.subversion = d.int(b, "subversion")
+                if d.int(b, "minversion") is .Some(v) && v > 0 { out.min_version = .Some(version_name(v.to_u32())) }
+                current = d.address(b, "curscene") ?? 0
+            },
+            "SC" => out.scenes.push(scene(d, b, current)),
+            "OB" => if d.int(b, "type") is .Some(t) { types.insert(t, (types.lookup(t) ?? 0) + 1) },
+            "LI" => {
+                library_at.insert(b.address, out.libraries.len())
+                out.libraries.push(Library { name: id_name(d, b), path: stored_path(d, b), packed: is_packed(d, b) || is_archive(d, b), items: [] })
+            },
+            "IM" | "SO" | "VF" | "VO" | "MC" | "CF" => if external(d, b) is .Some(e) { out.externals.push(e) },
+            _ => {},
+        }
+    }
+    for b in w.blocks {
+        // `ID` is a stand-in for something in a library. Blender 5 can also store the thing itself.
+        let from = d.address(b, if b.code == "ID" { "lib" } else { "id.lib" }) ?? continue
+        let i = library_at.lookup(from) ?? continue
+        let full = d.text(b, if b.code == "ID" { "name" } else { "id.name" }) ?? continue
+        let (code, name) = split_name(full)
+        if kind_name(code) is .Some(kind) { out.libraries[i].items.push("$kind/$name") }
+    }
+    out.libraries = [l.clone() for l in out.libraries if !l.items.is_empty()]
+    let codes = types.keys()
+    codes.sort()
+    for t in codes { out.object_types.push(Count { name: object_type_name(t), count: types.lookup(t) ?? 0 }) }
+    out
+}
+
+priv fn id_name(d: Dna, b: Block) -> str { split_name(d.text(b, "id.name") ?? "").1 }
+
+/// Every name starts with its two-letter code. In a damaged file, those two bytes may be anything.
+priv fn split_name(full: str) -> (str, str) {
+    if full.len() < 2 || !full.is_char_boundary(2) { return ("", full.clone()) }
+    (full[0..2].clone(), full[2..].clone())
+}
+
+/// Older structs keep the path in `name`, even in files from new versions.
+priv fn stored_path(d: Dna, b: Block) -> str { d.text(b, "name") ?? d.text(b, "filepath") ?? "" }
+
+priv fn is_packed(d: Dna, b: Block) -> bool {
+    (d.address(b, "packedfile") ?? 0) != 0 || (d.address(b, "packedfiles.first") ?? 0) != 0
+}
+
+/// Blender 5 packs what it takes from a library next to an entry like this one.
+priv fn is_archive(d: Dna, b: Block) -> bool { (d.int(b, "flag") ?? 0) & 1 == 1 }
+
+/// `None` for something that has no file of its own, such as an image painted in Blender.
+priv fn external(d: Dna, b: Block) -> Option<External> {
+    let path = stored_path(d, b)
+    let packed = is_packed(d, b)
+    // Blender's own font is called `<builtin>`.
+    if path == "<builtin>" || (path.is_empty() && !packed) { return .None }
+    let code = d.int(b, "source") ?? 1
+    let in_sequence = (d.int(b, "is_sequence") ?? 0) != 0
+    let (kind, source): (str, Source) = match b.code {
+        "IM" => match code {
+            1 => ("image", .File),
+            2 => ("image", .Sequence),
+            3 => ("image", .Movie),
+            6 => ("image", .Tiles),
+            _ => return .None,
+        },
+        "MC" => ("movie_clip", if code == 1 { .Sequence } else { .Movie }),
+        "SO" => ("sound", .File),
+        "VF" => ("font", .File),
+        "VO" => ("volume", if in_sequence { .Sequence } else { .File }),
+        _ => ("cache", if in_sequence { .Sequence } else { .File }),
+    }
+    .Some(External { kind, name: id_name(d, b), path, source, packed })
+}
+
+priv fn scene(d: Dna, b: Block, current: u64) -> Scene {
+    let fps: Option<f64> = .None
+    if d.int(b, "r.frs_sec") is .Some(n) && d.float(b, "r.frs_sec_base") is .Some(base) && base > 0.0 {
+        // Blender stores 1.001 as 1.00100004673, which would show.
+        fps = .Some((n.to_f64() / base * 1000.0).round() / 1000.0)
+    }
+    Scene {
+        name: id_name(d, b), active: b.address == current, engine: d.text(b, "r.engine"),
+        frame_start: d.int(b, "r.sfra"), frame_end: d.int(b, "r.efra"), fps,
+        width: d.int(b, "r.xsch"), height: d.int(b, "r.ysch"), percentage: d.int(b, "r.size"),
+    }
+}

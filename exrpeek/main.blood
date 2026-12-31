@@ -1,8 +1,10 @@
 namespace exrpeek
 
+priv const VERSION: str = "0.2.0"
+
 /// Reports what is inside OpenEXR files as JSON, without reading pixels.
 @derive(cli.Command)
-@cli.Command(name: "exrpeek", version: "0.2.0", after_help: "Output: one JSON object per line and per file, or one object in all with --summary.\nA folder means every .exr file directly inside it.\n\nExit codes: 0 every file is readable, valid and complete; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  exrpeek beauty.1001.exr\n  exrpeek --summary renders/shot010\n  exrpeek --attr owner --attr comments beauty.1001.exr\n")
+@cli.Command(name: "exrpeek", after_help: "Output: one JSON object per line and per file, or one object in all with --summary.\nA folder means every .exr file directly inside it.\n\nExit codes: 0 every file is readable, valid and complete; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  exrpeek beauty.1001.exr\n  exrpeek --summary renders/shot010\n  exrpeek --attr owner --attr comments beauty.1001.exr\n\nFor agents: exrpeek --mcp is an MCP server with the tools inspect_exr and summarize_exr.\n")
 pub struct Args {
     @cli.Command(help: "One object for all files, grouping those whose headers match")
     summary: bool,
@@ -14,13 +16,15 @@ pub struct Args {
     pretty: bool,
     @cli.Command(help: "Print the JSON Schema of the output and exit")
     schema: bool,
+    @cli.Command(help: "Answer an agent's requests over MCP on standard input and output")
+    mcp: bool,
     @cli.Command(positional: true, help: "EXR files or folders", value_name: "PATH")
     paths: Vec<str>,
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     try {
-        run(cli.parse<Args>(std.os.args())?)?
+        run(cli.parse_versioned<Args>("exrpeek", VERSION, std.os.args())?)?
     } catch {
         std.sys.IoError { kind, path } => {
             std.sys.Stdio.eprintln("exrpeek: $kind $path")
@@ -35,6 +39,14 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 }
 
 pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    if args.mcp {
+        if args.summary || args.attrs || args.pretty || args.schema || !args.attr.is_empty() || !args.paths.is_empty() {
+            std.sys.Stdio.eprintln("exrpeek: --mcp takes no paths or other options, because the agent sends those")
+            return 2
+        }
+        if std.sys.Stdio.is_tty(0) { std.sys.Stdio.eprintln("exrpeek: waiting for an MCP client on standard input. Press Ctrl+C to stop.") }
+        return serve(VERSION)
+    }
     if args.schema {
         std.sys.Stdio.write_out(OUTPUT_SCHEMA)?
         return 0
@@ -47,21 +59,49 @@ pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys
     let summary = Summary {}
     let healthy = true
     for path in args.paths {
+        if args.summary {
+            if !summary.add_all(path) { healthy = false }
+            continue
+        }
         let files = expand(path)
         if files.is_empty() {
             healthy = false
-            let failure = Failure { code: "no_exr_files", message: "This folder has no .exr files directly inside it." }
-            let r = Report { path: path.clone(), file_size: 0, contents: .Err(failure) }
-            if args.summary { summary.add(r) } else if !emit(report_json(r, detail), args.pretty)? { return 1 }
+            if !emit(report_json(no_exr_files(path), detail), args.pretty)? { return 1 }
         }
         for file in files {
             let r = inspect(file)
             if !r.is_healthy() { healthy = false }
-            if args.summary { summary.add(r) } else if !emit(report_json(r, detail), args.pretty)? { return 1 }
+            if !emit(report_json(r, detail), args.pretty)? { return 1 }
         }
     }
     if args.summary { let _ = emit(summary.to_json()?, args.pretty)? }
     if healthy { 0 } else { 1 }
+}
+
+/// Adds a file, or every EXR file of a folder. False means that not all of them are healthy.
+fn Summary.add_all(mut s: Summary, path: str) -> bool needs { std.sys.Fs } {
+    let files = expand(path)
+    if files.is_empty() {
+        s.add(no_exr_files(path))
+        return false
+    }
+    let healthy = true
+    for file in files {
+        let r = inspect(file)
+        if !r.is_healthy() { healthy = false }
+        s.add(r)
+    }
+    healthy
+}
+
+fn no_exr_files(path: str) -> Report {
+    let failure = Failure { code: "no_exr_files", message: "This folder has no .exr files directly inside it." }
+    Report { path: path.clone(), file_size: 0, contents: .Err(failure) }
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    let _ = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return false }
+    true
 }
 
 /// A folder's `.exr` files by name, or the path itself. `inspect` reports a path that can't be opened.

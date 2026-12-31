@@ -1,0 +1,120 @@
+/// Turns reports into the JSON that `--schema` describes.
+namespace blendpeek
+
+pub const SCHEMA_ID: str = "blendpeek/1"
+/// Most items listed under one library. The count is always complete.
+const MAX_ITEMS: u64 = 20
+
+/// One line for one file. `every_file` also lists the files that are where they should be.
+pub fn report_json(r: Report, every_file: bool) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("schema", SCHEMA_ID)
+    w.field_str("path", r.path)
+    w.field_bool("ok", r.contents.is_ok())
+    match r.contents {
+        .Err(e) => {
+            w.key("error")
+            w.begin_object()
+            w.field_str("code", e.code)
+            w.field_str("message", e.message)
+            w.end_object()
+        },
+        .Ok(c) => {
+            w.field_bool("complete", c.complete)
+            w.field_u64("file_size", r.file_size)
+            w.field_str("compression", c.compression)
+            w.field_str("version", c.facts.version)
+            if c.facts.details is .Some(d) {
+                w.field("subversion", d.subversion)
+                w.field("min_version", d.min_version)
+            } else {
+                w.field_null("subversion")
+                w.field_null("min_version")
+            }
+            write_counts(mut w, "contents", c.facts.contents)
+            if c.facts.details is .Some(d) {
+                write_details(mut w, c, d, every_file)
+            } else {
+                for name in ["object_types", "scenes", "files", "missing", "libraries"] { w.field_null(name) }
+            }
+        },
+    }
+    w.end_object()
+    w.finish()
+}
+
+priv fn write_details(mut w: std.json.Writer, c: Contents, d: blend.Details, every_file: bool) {
+    write_counts(mut w, "object_types", d.object_types)
+    w.key("scenes")
+    w.begin_array()
+    for s in d.scenes {
+        w.begin_object()
+        w.field_str("name", s.name)
+        w.field_bool("active", s.active)
+        w.field("engine", s.engine)
+        w.field("frame_start", s.frame_start)
+        w.field("frame_end", s.frame_end)
+        w.field("fps", s.fps)
+        w.field("width", s.width)
+        w.field("height", s.height)
+        w.field("percentage", s.percentage)
+        w.end_object()
+    }
+    w.end_array()
+
+    w.key("files")
+    w.begin_object()
+    w.field_u64("found", c.count(.Found))
+    w.field_u64("missing", c.count(.Missing))
+    w.field_u64("packed", c.count(.Packed))
+    w.end_object()
+    w.key("missing")
+    w.begin_array()
+    for f in c.files { if f.status == .Missing { write_used(mut w, f, false) } }
+    w.end_array()
+
+    w.key("libraries")
+    w.begin_array()
+    for i in 0..d.libraries.len() {
+        w.begin_object()
+        w.field_str("name", d.libraries[i].name)
+        w.field_str("path", d.libraries[i].path)
+        w.field_str("status", status_name(c.files[i].status))
+        w.field_u64("item_count", d.libraries[i].items.len())
+        w.key("items")
+        w.begin_array()
+        for j in 0..std.num.min(d.libraries[i].items.len(), MAX_ITEMS) { w.str(d.libraries[i].items[j]) }
+        w.end_array()
+        w.end_object()
+    }
+    w.end_array()
+
+    if every_file {
+        w.key("all_files")
+        w.begin_array()
+        for f in c.files { write_used(mut w, f, true) }
+        w.end_array()
+    }
+}
+
+priv fn write_used(mut w: std.json.Writer, f: Used, with_status: bool) {
+    w.begin_object()
+    if with_status { w.field_str("status", status_name(f.status)) }
+    w.field_str("kind", f.kind)
+    w.field_str("name", f.name)
+    w.field_str("path", f.path)
+    w.field_str("resolved", f.resolved)
+    w.end_object()
+}
+
+priv fn write_counts(mut w: std.json.Writer, name: str, counts: Vec<blend.Count>) {
+    w.key(name)
+    w.begin_object()
+    for c in counts { w.field_u64(c.name, c.count) }
+    w.end_object()
+}
+
+priv fn status_name(s: Status) -> str {
+    match s { .Found => "found", .Missing => "missing", .Packed => "packed" }
+}

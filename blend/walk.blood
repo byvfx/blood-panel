@@ -1,0 +1,198 @@
+/// Splits a `.blend` file into its blocks. Meshes and pixels are most of a file, and are skipped.
+namespace blend
+
+/// The map of the file's own layout is about 130 KB. This leaves room for years of growth.
+const MAX_DNA: u64 = 1 << 26
+/// The start of a data-block says what it is. The structs read in full are a few kilobytes.
+const HEAD: u64 = 512
+const WHOLE: u64 = 1 << 16
+
+/// Why a file can't be read, apart from being cut short.
+@derive(Eq, Show)
+pub enum Error {
+    NotBlend,
+    Unsupported { reason: str },
+    /// The structure is broken at byte `at` of the unpacked file.
+    Malformed { at: u64, reason: str },
+}
+
+/// One piece of a file. Blender saves each struct in memory as one of these.
+@derive(Show)
+pub struct Block {
+    /// `OB` is an object, `IM` an image, and so on.
+    pub code: str,
+    /// Which struct of the file's own map this is.
+    pub shape: u64,
+    /// Where the struct was in memory. Pointers in other blocks refer to it.
+    pub address: u64,
+    /// The first bytes, or all of them for a short block.
+    pub data: Vec<u8>,
+}
+
+@derive(Copy, Eq, Show)
+priv enum Stage { Start, NewStart, Head, Body, Done }
+
+/// Takes a file in pieces of any size, so that a packed one never has to fit in memory.
+pub struct Walker {
+    priv stage: Stage = .Start,
+    /// Bytes gathered for the next step, which needs `want` of them.
+    priv held: Vec<u8> = [],
+    priv want: u64 = 12,
+    /// Bytes to ignore before gathering goes on.
+    priv skip: u64 = 0,
+    priv at: u64 = 0,
+    priv version: u32 = 0,
+    /// Bytes in a pointer.
+    priv pointer: u64 = 8,
+    priv large: bool = false,
+    priv next: Option<Block> = .None,
+    priv rest: u64 = 0,
+    priv counts: Map<str, u64> = Map.new(),
+    priv blocks: Vec<Block> = [],
+}
+
+pub fn Walker.new() -> Walker { Walker {} }
+
+/// 402 is Blender 4.2, and 0 means the header hasn't been read yet.
+pub fn Walker.version(w: Walker) -> u32 { w.version }
+
+/// The end marker has been read, so nothing is cut off.
+pub fn Walker.is_done(w: Walker) -> bool { w.stage == .Done }
+
+/// How many of the next bytes don't matter. A reader that can jump ahead may leave them out with `jump`.
+pub fn Walker.skippable(w: Walker) -> u64 { w.skip }
+
+pub fn Walker.jump(mut w: Walker, count: u64) {
+    let n = std.num.min(count, w.skip)
+    w.skip -= n
+    w.at += n
+}
+
+pub fn Walker.push(mut w: Walker, bytes: [u8]) fails { Error } {
+    let from: u64 = 0
+    while from < bytes.len() && w.stage != .Done {
+        if w.skip > 0 {
+            let n = std.num.min(w.skip, bytes.len() - from)
+            w.jump(n)
+            from += n
+            continue
+        }
+        let n = std.num.min(w.want - w.held.len(), bytes.len() - from)
+        w.held.push_bytes(bytes[from..from + n])
+        w.at += n
+        from += n
+        if w.held.len() == w.want { w.step()? }
+    }
+}
+
+priv fn Walker.step(mut w: Walker) fails { Error } {
+    let held = std.mem.replace(mut w.held, [])
+    match w.stage {
+        .Start => w.start(move held)?,
+        .NewStart => {
+            // `BLENDER17-01v0502`: 17 bytes of header, 64-bit, file format 1, Blender 5.2.
+            if held[9] != '-' || held[12] != 'v' || held[10..12] != std.bytes.of_str("01") {
+                fail .Unsupported { reason: "a newer .blend format than this reader knows" }
+            }
+            w.version = number(held[13..17])?
+            w.large = true
+            w.expect_head()
+        },
+        .Head => w.head(held)?,
+        .Body => w.keep(move held),
+        .Done => {},
+    }
+}
+
+priv fn Walker.start(mut w: Walker, move held: Vec<u8>) fails { Error } {
+    if held[0..7] != std.bytes.of_str("BLENDER") { fail .NotBlend }
+    if held[7] != '-' && held[7] != '_' {
+        if held[7..9] != std.bytes.of_str("17") { fail .Unsupported { reason: "a newer .blend format than this reader knows" } }
+        w.held = held
+        w.want = 17
+        w.stage = .NewStart
+        return
+    }
+    // `BLENDER-v402`: `_` means 32-bit, and `V` that the largest byte of a number comes first.
+    if held[8] == 'V' { fail .Unsupported { reason: "a file from a PowerPC computer. Blender 4.5 is the last that can open it" } }
+    if held[8] != 'v' { fail .NotBlend }
+    w.pointer = if held[7] == '-' { 8 } else { 4 }
+    w.version = number(held[9..12])?
+    w.expect_head()
+}
+
+priv fn Walker.expect_head(mut w: Walker) {
+    w.stage = .Head
+    w.want = if w.large { 32 } else { 16 + w.pointer }
+}
+
+priv fn Walker.head(mut w: Walker, held: Vec<u8>) fails { Error } {
+    let at = w.at - held.len()
+    if held[0] < 'A' || held[0] > 'Z' {
+        fail .Malformed { at, reason: "there should be a block here. The file may be damaged, or its copy unfinished" }
+    }
+    // The first byte is a letter, so this ends.
+    let end: u64 = 4
+    while held[end - 1] == 0 { end -= 1 }
+    let code = std.text.from_utf8_lossy(held[0..end])
+    if code == "ENDB" {
+        w.stage = .Done
+        return
+    }
+    let r = std.bytes.Reader.new(held)
+    let broken = Error.Malformed { at, reason: "the header of block $code is broken" }
+    let _ = r.skip(4)
+    let shape: Option<i32> = .None
+    let address: Option<u64> = .None
+    let length: Option<i64> = .None
+    if w.large {
+        shape = r.i32_le()
+        address = r.u64_le()
+        length = r.i64_le()
+    } else {
+        if r.i32_le() is .Some(n) { length = .Some(n.to_i64()) }
+        address = if w.pointer == 8 { r.u64_le() } else if r.u32_le() is .Some(a) { .Some(a.to_u64()) } else { .None }
+        shape = r.i32_le()
+    }
+    let .Some(s) = shape else { fail broken }
+    let .Some(a) = address else { fail broken }
+    let .Some(l) = length else { fail broken }
+    if s < 0 || l < 0 { fail broken }
+    let size = l.to_u64()
+    if code == "DNA1" && size > MAX_DNA { fail .Malformed { at, reason: "the map of the file is larger than $MAX_DNA bytes" } }
+
+    let kept = std.num.min(size, bytes_to_keep(code))
+    w.counts.insert(code.clone(), (w.counts.lookup(code) ?? 0) + 1)
+    w.next = .Some(Block { code, shape: s.to_u64(), address: a, data: [] })
+    w.rest = size - kept
+    w.want = kept
+    w.stage = .Body
+    if kept == 0 { w.keep([]) }
+}
+
+/// The block is as complete as it needs to be.
+priv fn Walker.keep(mut w: Walker, move data: Vec<u8>) {
+    if std.mem.replace(mut w.next, .None) is .Some(b) {
+        if !data.is_empty() { w.blocks.push(Block { data, ..b }) }
+    }
+    w.skip = w.rest
+    w.expect_head()
+}
+
+priv fn bytes_to_keep(code: str) -> u64 {
+    match code {
+        "DNA1" => MAX_DNA,
+        "GLOB" | "SC" | "IM" | "LI" | "SO" | "VF" | "VO" | "MC" | "CF" => WHOLE,
+        // Data-blocks have two letters. `ID` stands for one in another file.
+        _ => if code.len() == 2 { HEAD } else { 0 },
+    }
+}
+
+priv fn number(digits: [u8]) -> u32 fails { Error } {
+    let n: u32 = 0
+    for d in digits {
+        if d < '0' || d > '9' { fail .NotBlend }
+        n = n * 10 + (d - '0').to_u32()
+    }
+    n
+}

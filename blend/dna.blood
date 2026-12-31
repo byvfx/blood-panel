@@ -1,0 +1,177 @@
+/// The map every `.blend` file carries of its own structs. Fields move between Blender versions, so
+/// nothing here knows a position in advance.
+namespace blend
+
+@derive(Show)
+priv struct Member {
+    name: str,
+    type_index: u64,
+    offset: u64,
+    size: u64,
+    pointer: bool,
+}
+
+@derive(Show)
+priv struct Shape { type_index: u64, members: Vec<Member> }
+
+@derive(Show)
+pub struct Dna {
+    priv types: Vec<str>,
+    priv shapes: Vec<Shape>,
+    /// Type name to index in `shapes`.
+    priv by_name: Map<str, u64>,
+}
+
+/// Reads a `DNA1` block. `pointer` is the size of a pointer in this file.
+pub fn Dna.parse(bytes: [u8], pointer: u64) -> Dna fails { Error } {
+    parse_or_none(bytes, pointer) ?? fail .Malformed { at: 0, reason: "the map of the file's structs is broken" }
+}
+
+priv fn parse_or_none(bytes: [u8], pointer: u64) -> Option<Dna> {
+    let r = std.bytes.Reader.new(bytes)
+    tag(mut r, "SDNA")?
+    tag(mut r, "NAME")?
+    let names = strings(bytes, mut r)?
+    tag(mut r, "TYPE")?
+    let types = strings(bytes, mut r)?
+    tag(mut r, "TLEN")?
+    let sizes: Vec<u64> = []
+    for _ in 0..types.len() { sizes.push(r.u16_le()?.to_u64()) }
+    align(mut r)?
+    tag(mut r, "STRC")?
+
+    let shapes: Vec<Shape> = []
+    let by_name: Map<str, u64> = Map.new()
+    for _ in 0..count(mut r)? {
+        let type_index = r.u16_le()?.to_u64()
+        if type_index >= types.len() { return .None }
+        let members: Vec<Member> = []
+        let offset: u64 = 0
+        for _ in 0..r.u16_le()? {
+            let of = r.u16_le()?.to_u64()
+            let name = r.u16_le()?.to_u64()
+            if of >= types.len() || name >= names.len() { return .None }
+            let m = member(names[name], of, offset, sizes[of], pointer)?
+            offset += m.size
+            members.push(m)
+        }
+        // If the fields don't fill the struct, their positions are wrong.
+        if offset != sizes[type_index] { return .None }
+        by_name.insert(types[type_index].clone(), shapes.len())
+        shapes.push(Shape { type_index, members })
+    }
+    .Some(Dna { types, shapes, by_name })
+}
+
+priv fn tag(mut r: std.bytes.Reader, name: str) -> Option<()> {
+    if r.take(4)? == std.bytes.of_str(name) { .Some(()) } else { .None }
+}
+
+/// How many entries follow. Each takes at least one byte, so a larger number is wrong.
+priv fn count(mut r: std.bytes.Reader) -> Option<u64> {
+    let n = r.u32_le()?.to_u64()
+    if n <= r.remaining() { .Some(n) } else { .None }
+}
+
+priv fn strings(bytes: [u8], mut r: std.bytes.Reader) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    for _ in 0..count(mut r)? {
+        let from = r.pos()
+        let end = std.bytes.find_byte(bytes, from, bytes.len(), 0)
+        r.skip(end - from + 1)?
+        out.push(std.text.from_utf8_lossy(bytes[from..end]))
+    }
+    align(mut r)?
+    .Some(out)
+}
+
+priv fn align(mut r: std.bytes.Reader) -> Option<()> { r.skip((4 - r.pos() % 4) % 4) }
+
+/// Reads a C declaration: `*first`, `name[66]`, `mat[4][4]` or `(*call)()`.
+priv fn member(declared: str, type_index: u64, offset: u64, type_size: u64, pointer: u64) -> Option<Member> {
+    let is_pointer = declared.starts_with("*") || declared.starts_with("(")
+    let size = if is_pointer { pointer } else { type_size }
+    let pieces = declared.split("[")
+    for i in 1..pieces.len() {
+        if !pieces[i].ends_with("]") { return .None }
+        let n = std.num.parse_u64(pieces[i][0..pieces[i].len() - 1]) catch { std.Malformed { .. } => return .None, std.Overflow {} => return .None }
+        if n > 65536 || size * n > 1 << 32 { return .None }
+        size *= n
+    }
+    let from: u64 = 0
+    while from < declared.len() && (declared.byte(from) == '*' || declared.byte(from) == '(') { from += 1 }
+    let to = from
+    while to < declared.len() && declared.byte(to) != '[' && declared.byte(to) != ')' { to += 1 }
+    .Some(Member { name: declared[from..to].clone(), type_index, offset, size, pointer: is_pointer })
+}
+
+/// Where a field is in its block.
+@derive(Copy)
+struct Place { from: u64, to: u64, type_index: u64, pointer: bool }
+
+/// Finds a field such as `id.name`. `None` if this Blender version has no such field, or the block is too short.
+fn Dna.place(d: Dna, b: Block, path: str) -> Option<Place> {
+    let shape = b.shape
+    let offset: u64 = 0
+    let steps = path.split(".")
+    for i in 0..steps.len() {
+        if shape >= d.shapes.len() { return .None }
+        let found: Option<u64> = .None
+        for j in 0..d.shapes[shape].members.len() {
+            if d.shapes[shape].members[j].name == steps[i] { found = .Some(j) }
+        }
+        let at = found?
+        let (type_index, size, pointer) = {
+            let m = d.shapes[shape].members[at]
+            offset += m.offset
+            (m.type_index, m.size, m.pointer)
+        }
+        if i + 1 == steps.len() {
+            if offset + size > b.data.len() { return .None }
+            return .Some(Place { from: offset, to: offset + size, type_index, pointer })
+        }
+        if pointer { return .None }
+        shape = d.by_name.lookup(d.types[type_index])?
+    }
+    .None
+}
+
+/// A fixed-size text field, up to its closing zero.
+pub fn Dna.text(d: Dna, b: Block, path: str) -> Option<str> {
+    let p = d.place(b, path)?
+    let bytes = b.data[p.from..p.to]
+    if p.pointer || d.types[p.type_index] != "char" { return .None }
+    .Some(std.text.from_utf8_lossy(bytes[0..std.bytes.find_byte(bytes, 0, bytes.len(), 0)]))
+}
+
+/// A whole number of any size.
+pub fn Dna.int(d: Dna, b: Block, path: str) -> Option<i64> {
+    let p = d.place(b, path)?
+    let bytes = b.data[p.from..p.to]
+    if p.pointer { return .None }
+    let r = std.bytes.Reader.new(bytes)
+    match d.types[p.type_index] {
+        "char" | "uchar" | "int8_t" | "uint8_t" => .Some(r.u8()?.to_i64()),
+        "short" | "int16_t" => .Some(r.i16_le()?.to_i64()),
+        "ushort" | "uint16_t" => .Some(r.u16_le()?.to_i64()),
+        "int" | "int32_t" => .Some(r.i32_le()?.to_i64()),
+        _ => .None,
+    }
+}
+
+pub fn Dna.float(d: Dna, b: Block, path: str) -> Option<f64> {
+    let p = d.place(b, path)?
+    let bytes = b.data[p.from..p.to]
+    if p.pointer || d.types[p.type_index] != "float" { return .None }
+    let r = std.bytes.Reader.new(bytes)
+    .Some(std.f32.from_bits(r.u32_le()?).to_f64())
+}
+
+/// The address a pointer holds. 0 means it points at nothing. A list counts as its first pointer.
+pub fn Dna.address(d: Dna, b: Block, path: str) -> Option<u64> {
+    let p = d.place(b, path)?
+    let bytes = b.data[p.from..p.to]
+    if !p.pointer { return .None }
+    let r = std.bytes.Reader.new(bytes)
+    if bytes.len() == 4 { .Some(r.u32_le()?.to_u64()) } else { r.u64_le() }
+}

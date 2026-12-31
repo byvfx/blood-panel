@@ -1,0 +1,32 @@
+/// Blender's two-letter codes, from `DNA_ID_enums.h` and `DNA_object_types.h`.
+namespace blend
+
+/// Code, and the name of the same list in Blender's Python. Windows, workspaces and libraries are left
+/// out, because they aren't work that is in the file.
+const KINDS: [(str, str); 35] = [
+    ("SC", "scenes"), ("GR", "collections"), ("OB", "objects"), ("ME", "meshes"), ("CU", "curves"), ("MB", "metaballs"),
+    ("CV", "hair_curves"), ("PT", "pointclouds"), ("VO", "volumes"), ("GP", "grease_pencils"), ("GD", "legacy_grease_pencils"),
+    ("LT", "lattices"), ("AR", "armatures"), ("LA", "lights"), ("LP", "lightprobes"), ("CA", "cameras"), ("SK", "speakers"),
+    ("MA", "materials"), ("NT", "node_groups"), ("TE", "textures"), ("IM", "images"), ("WO", "worlds"), ("AC", "actions"),
+    ("KE", "shape_keys"), ("PA", "particles"), ("MC", "movieclips"), ("MS", "masks"), ("SO", "sounds"), ("VF", "fonts"),
+    ("TX", "texts"), ("CF", "cache_files"), ("LS", "linestyles"), ("BR", "brushes"), ("PL", "palettes"), ("PC", "paint_curves"),
+]
+
+pub fn kind_name(code: str) -> Option<str> {
+    for k in KINDS { if k.0 == code { return .Some(k.1.clone()) } }
+    .None
+}
+
+pub fn object_type_name(code: i64) -> str {
+    match code {
+        0 => "empty", 1 => "mesh", 2 => "curve", 3 => "surface", 4 => "font", 5 => "meta", 10 => "light", 11 => "camera",
+        12 => "speaker", 13 => "light_probe", 22 => "lattice", 25 => "armature", 26 => "legacy_grease_pencil", 27 => "curves",
+        28 => "pointcloud", 29 => "volume", 30 => "grease_pencil", _ => "unknown($code)",
+    }
+}
+
+/// 402 is 4.2 and 279 is 2.79.
+pub fn version_name(version: u32) -> str {
+    let minor = version % 100
+    if version < 300 && minor < 10 { "${version / 100}.0$minor" } else { "${version / 100}.$minor" }
+}

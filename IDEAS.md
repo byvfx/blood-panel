@@ -30,9 +30,10 @@ A DLL built with `--emit cdylib` that moves points with noise. A Python SOP call
 
 ## Good follow-ups
 
-### 4. `exrpeek`: EXR header reader (M, header part done)
-Reports layers, windows, compression, attributes and missing pixel data as JSON for agents. See the [README](README.md).
-- **Next:** an MCP server using Blood's `mcp` package, comparing two files, then decoding ZIP scanlines to a PNG.
+### 4. `exrpeek`: EXR header reader (M, headers and MCP server done)
+Reports layers, windows, compression, attributes and missing pixel data as JSON for agents, on the command line or [over
+MCP](docs/production.md#exrpeek-as-an-mcp-server).
+- **Next:** comparing two files, then decoding ZIP scanlines to a PNG.
 
 ### 5. `rbd-toy`: small rigid-body solver in the browser (M to L)
 Boxes and spheres, compiled to WebAssembly and drawn on a canvas.
@@ -48,6 +49,23 @@ Takes a list of files to deliver: a plan goes in, renamed copies come out.
 ### 7. `contact-sheet`: thumbnails from a sequence (S)
 Read PNG, JPEG or TIFF frames, resize them and write one labelled sheet.
 - **Tests Blood on:** the `image` package and running work in parallel.
+
+## Blender
+
+### 13. `blendpeek`: what a Blender file needs (M, first version done)
+Reads `.blend` files without Blender and reports the version, scenes, contents, linked files and missing textures as JSON.
+- **Tests Blood on:** parsing a format that describes itself, and unpacking large files piece by piece.
+- **Result:** it gives the same answers as Blender 4.2, 5.1 and 5.2 in all 366 checks.
+- **Next:** clips and sounds in the video editor, and an MCP server like the one in `exrpeek`.
+
+### 14. `blendsweep`: tidy up around Blender files (S)
+Finds textures in a project folder that no `.blend` file uses, and old `.blend1` backups. Like the repo checkers, it would
+only report.
+- **Builds on:** the parser of `blendpeek`.
+
+### 15. Noise add-on for Blender (S)
+The DLL from `houdini-dll` already loads in Blender 4.2, 5.1 and 5.2 without a change, and moves a million points in about
+15 ms. It would need a button.
 
 ## Repo upkeep
 
@@ -124,6 +142,25 @@ From `houdini_dll`, 2026-12-30:
   slower than Blood.
 - Houdini hands back the last result if nothing changed, even with `cook(force=True)`. That made VEX look 100 times
   faster.
+
+From the MCP server in `exrpeek`, 2026-12-30:
+
+- Blood's `mcp` package is marked early, but it worked on Windows on the first build. It hands me one request at a time,
+  so my code keeps its own permissions and the package never touches a file.
+- An agent doesn't know which folder a server runs in. A relative path could quietly read the wrong file, so I refuse
+  them.
+- "This file is broken" is a good answer, not an error. Only wrong use is.
+
+From `blendpeek`, 2026-12-30:
+
+- A `.blend` file carries a map of its own structures, because they change with every version. The path of an image sits
+  at byte 232 in Blender 4.2 and 416 in 5.2. With the map, one parser reads both.
+- Damaging files at random found a crash I'd never have thought of. Blood stops the program if you cut a text in the
+  middle of a character, and in a damaged name the cut can land anywhere.
+- `mutant` found tiles that were never found when you ran `blendpeek` from inside the folder. `std.path.parent("a.png")`
+  is an empty text, and listing that fails.
+- Blender drops a texture that nothing uses when it saves. My first sample with a missing texture had none, so the test
+  proved nothing.
 
 From the review of the repo checkers, about git and Python:
 

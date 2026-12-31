@@ -1,0 +1,265 @@
+namespace blendpeek
+
+/// Runs the command on in-memory files and returns the exit code and standard output.
+priv fn output_of(args: Vec<str>, files: Vec<(str, Vec<u8>)>) -> (u8, str) {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        try {
+            for f in files {
+                std.sys.Fs.make_dir_all(std.path.parent(f.0)?)?
+                std.sys.Fs.write(f.0, f.1)?
+            }
+            let status = run(cli.parse<Args>(args)?)?
+            (status, std.sys.Stdio.Capture.stdout_text()?)
+        } catch {
+            std.sys.IoError { path, .. } => (99, "io error $path"),
+            std.json.Bad { .. } => (99, "bad json"),
+            std.Malformed { .. } => (99, "bad utf-8"),
+            NotFound { .. } => (99, "a file without a folder"),
+            cli.Usage { .. } => (99, "usage"),
+        }
+    }
+}
+
+/// The shot, with everything it uses in place.
+priv fn project(shot: Vec<u8>) -> Vec<(str, Vec<u8>)> {
+    let out: Vec<(str, Vec<u8>)> = [("/p/shot.blend", shot.clone())]
+    for name in ["tex/wood.png", "tex/lost.png", "libs/props.blend", "libs/gone.blend"] { out.push(("/p/$name", [1u8])) }
+    out
+}
+
+priv fn shot(layout: blend_fixtures.Layout) -> Vec<u8> { blend_fixtures.shot(layout).finish() }
+
+test "prints one line for a healthy file" {
+    let bytes = shot(.New)
+    let (status, out) = output_of(["/p/shot.blend"], project(bytes))
+    assert status == 0
+    let size = bytes.len()
+    let scene = "\"engine\":\"CYCLES\",\"frame_start\":1001,\"frame_end\":1096,\"fps\":23.976,\"width\":2048,\"height\":858,\"percentage\":50}"
+    assert out == "{\"schema\":\"blendpeek/1\",\"path\":\"/p/shot.blend\",\"ok\":true,\"complete\":true,\"file_size\":$size,\"compression\":\"none\",\"version\":\"5.2\",\"subversion\":44,\"min_version\":\"4.5\",\"contents\":{\"scenes\":2,\"objects\":3,\"meshes\":1,\"images\":4},\"object_types\":{\"mesh\":2,\"camera\":1},\"scenes\":[{\"name\":\"Main\",\"active\":true,$scene,{\"name\":\"Other\",\"active\":false,$scene],\"files\":{\"found\":4,\"missing\":0,\"packed\":1},\"missing\":[],\"libraries\":[{\"name\":\"props.blend\",\"path\":\"//libs/props.blend\",\"status\":\"found\",\"item_count\":2,\"items\":[\"objects/Chair\",\"materials/Steel\"]},{\"name\":\"gone.blend\",\"path\":\"//libs/gone.blend\",\"status\":\"found\",\"item_count\":1,\"items\":[\"worlds/Sky\"]}]}\n"
+}
+
+test "names the files that are missing and where it looked" {
+    let files = project(shot(.Old64))
+    files.retain(|f| !f.0.ends_with("lost.png") && !f.0.ends_with("gone.blend"))
+    let (status, out) = output_of(["/p/shot.blend"], files)
+    assert status == 1
+    assert out.contains("\"complete\":true") && out.contains("\"files\":{\"found\":2,\"missing\":2,\"packed\":1}")
+    assert out.contains("\"missing\":[{\"kind\":\"library\",\"name\":\"gone.blend\",\"path\":\"//libs/gone.blend\",\"resolved\":\"/p/libs/gone.blend\"},{\"kind\":\"image\",\"name\":\"Lost\",\"path\":\"//tex\\\\lost.png\",\"resolved\":\"/p/tex/lost.png\"}]")
+    assert out.contains("\"path\":\"//libs/gone.blend\",\"status\":\"missing\"") && !out.contains("all_files")
+
+    let (status, all) = output_of(["--files", "/p/shot.blend"], files)
+    assert status == 1 && all.contains("\"all_files\":[{\"status\":\"found\",\"kind\":\"library\",\"name\":\"props.blend\"")
+    assert all.contains("{\"status\":\"packed\",\"kind\":\"image\",\"name\":\"Label\"") && all.split("\"status\":\"missing\",\"kind\"").len() == 3
+}
+
+test "compressed files say the same as plain ones" {
+    for layout in [blend_fixtures.Layout.Old32, .Old64, .New] {
+        let plain = shot(layout)
+        let want = output_of(["/p/shot.blend"], project(plain)).1
+        for (packed, name) in [(std.compress.zstd.compress(plain), "zstd"), (std.compress.gzip.compress(plain), "gzip"), (in_frames(plain), "zstd")] {
+            let (status, out) = output_of(["/p/shot.blend"], project(packed))
+            assert status == 0
+            let same = want.replace("\"file_size\":${plain.len()},\"compression\":\"none\"", "\"file_size\":${packed.len()},\"compression\":\"$name\"")
+            assert out == same
+        }
+    }
+}
+
+/// Blender writes many small frames, and then a table of them that a decoder skips.
+priv fn in_frames(plain: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while at < plain.len() {
+        let n = std.num.min(1000, plain.len() - at)
+        out.push_bytes(std.compress.zstd.compress(plain.view_of()[at..at + n]))
+        at += n
+    }
+    out.push_bytes([0x5e, 0x2a, 0x4d, 0x18, 5, 0, 0, 0, 1, 2, 3, 4, 5])
+    out
+}
+
+test "no shortened copy ever looks healthy" {
+    provide { std.sys.MemFs } {
+        for f in project([]) {
+            std.sys.Fs.make_dir_all(std.path.parent(f.0)?)?
+            std.sys.Fs.write(f.0, f.1)?
+        }
+        let f = blend_fixtures.File.new(.New, "502")
+        f.scene("Main", 1)
+        f.image("Wood", "//tex/wood.png", 1, 0)
+        let small = f.finish()
+        let framed = in_frames(small)
+        for bytes in [small.clone(), std.compress.zstd.compress(small), std.compress.gzip.compress(small), framed.clone(), shot(.Old32)] {
+            std.sys.Fs.write("/p/shot.blend", bytes)?
+            assert inspect("/p/shot.blend").is_healthy()
+            for cut in 0..bytes.len() {
+                std.sys.Fs.write("/p/shot.blend", bytes.view_of()[0..cut].to_vec())?
+                let r = inspect("/p/shot.blend")
+                // Without the 13 bytes of the table at its end, a file still has all its data, and Blender opens it.
+                assert r.is_healthy() == (bytes == framed && cut == framed.len() - 13)
+                // Nothing is said about files that can't be known.
+                if r.contents is .Ok(c) { assert c.complete == r.is_healthy() && c.facts.details.is_some() == !c.files.is_empty() }
+            }
+        }
+    }
+}
+
+test "a file that is cut short still counts what is left" {
+    let bytes = shot(.New)
+    let half = bytes.view_of()[0..bytes.len() - 200].to_vec()
+    let (status, out) = output_of(["/p/shot.blend"], project(half))
+    assert status == 1
+    assert out.contains("\"ok\":true,\"complete\":false,") && out.contains("\"version\":\"5.2\",\"subversion\":null,\"min_version\":null,\"contents\":{\"scenes\":2,\"objects\":3,\"meshes\":1,\"images\":4},\"object_types\":null,\"scenes\":null,\"files\":null,\"missing\":null,\"libraries\":null}")
+}
+
+test "says why a file can't be read" {
+    let big_endian = shot(.Old64)
+    big_endian[8] = 'V'
+    let zeros = shot(.New)
+    for i in 100..zeros.len() { zeros[i] = 0 }
+    let broken = std.compress.zstd.compress(shot(.New))
+    for i in 20..60u64 { broken[i] = broken[i] ^ 0xff }
+    for (bytes, code) in [
+        (std.bytes.of_str("not a blend file at all"), "not_blend"), (std.bytes.of_str("BLEN"), "truncated_header"), (std.bytes.of_str("BL"), "truncated_header"),
+        (std.bytes.of_str("hey"), "not_blend"), (std.compress.zstd.compress(std.bytes.of_str("something else")), "not_blend"),
+        ([0x1f, 0x8b], "truncated_header"), ([0x1f], "not_blend"), (big_endian, "unsupported_version"), (zeros, "damaged"), (broken, "damaged"),
+    ] {
+        let (status, out) = output_of(["/a.blend"], [("/a.blend", bytes.clone())])
+        assert status == 1
+        assert out.contains("\"ok\":false,\"error\":{\"code\":\"$code\"")
+        assert OUTPUT_SCHEMA.contains("\"$code\"")
+    }
+    assert output_of(["/a.blend"], [("/a.blend", [])]).1.contains("\"empty_file\"")
+    assert output_of(["/none.blend"], []).1.contains("\"not_found\"")
+}
+
+test "a folder means its .blend files, without backups" {
+    let files = project(shot(.New))
+    files.push(("/p/B.BLEND", shot(.Old64)))
+    files.push(("/p/shot.blend1", [1u8]))
+    files.push(("/empty/notes.txt", [1u8]))
+    let (status, out) = output_of(["/p"], files)
+    assert status == 0 && out.lines().len() == 2
+    assert out.lines()[0].contains("\"path\":\"/p/B.BLEND\"") && out.lines()[1].contains("\"path\":\"/p/shot.blend\"")
+    let (status, out) = output_of(["/empty", "/p/shot.blend"], files)
+    assert status == 1 && out.contains("no_blend_files") && out.lines().len() == 2
+}
+
+test "finds paths the way Blender means them" {
+    for (path, folder, want) in [
+        ("//tex/a.png", "/p", "/p/tex/a.png"), ("//..\\up\\a.png", "/p/shots", "/p/up/a.png"), ("//a.png", "", "a.png"),
+        ("/abs/a.png", "/p", "/abs/a.png"), ("a.png", "/p", "/p/a.png"), ("sub\\a.png", "", "sub/a.png"),
+    ] { assert resolve(path, folder) == want }
+}
+
+@target(os: "windows")
+test "finds Windows paths the way Blender means them" {
+    for (path, folder, want) in [
+        ("Z:\\tex\\a.png", "C:/p", "Z:/tex/a.png"), ("\\\\server\\share\\a.png", "C:/p", "//server/share/a.png"),
+        ("//..\\a.png", "C:\\p\\shots", "C:/p/a.png"), ("//a.png", "//server/share", "//server/share/a.png"),
+    ] { assert resolve(path, folder) == want }
+}
+
+test "numbered tiles count as found when one is there" {
+    for (pattern, name, want) in [
+        ("a.<UDIM>.png", "a.1001.png", true), ("a.<UDIM>.png", "A.1001.PNG", true), ("a.<UDIM>.png", "a.101.png", false),
+        ("a.<UDIM>.png", "a.10011.png", false), ("a.<UDIM>.png", "a.10x1.png", false), ("a.<UDIM>.png", "b.1001.png", false),
+        ("a.<UDIM>.png", "a.1001.jpg", false), ("a.<UDIM>.png", "a..png", false), ("a.<UVTILE>.png", "a.u1_v2.png", true),
+        ("a.<UVTILE>.png", "a.u10_v12.png", true), ("a.<UVTILE>.png", "a.1001.png", false), ("a.<UVTILE>.png", "a.u_v2.png", false),
+        ("a.<UVTILE>.png", "a.u1_v.png", false), ("a.<UVTILE>.png", "a.ux_v2.png", false), ("a.<UVTILE>.png", "a.u1_vx.png", false),
+        ("a.<UVTILE>.png", "a.x1_v2.png", false), ("a.png", "a.png", true), ("a.png", "b.png", false),
+    ] { assert is_tile(pattern, name) == want }
+
+    let f = blend_fixtures.File.new(.New, "502")
+    f.image("Tiles", "//tex/a.<UDIM>.png", 6, 0)
+    assert output_of(["/p/s.blend"], [("/p/s.blend", f.finish()), ("/p/tex/a.1002.png", [1u8])]).0 == 0
+    assert output_of(["/p/s.blend"], [("/p/s.blend", f.finish()), ("/p/tex/a.png", [1u8])]).0 == 1
+    assert output_of(["/p/s.blend"], [("/p/s.blend", f.finish()), ("/p/tex/a.1002.png/x", [1u8])]).0 == 1
+    assert output_of(["/p/s.blend"], [("/p/s.blend", f.finish())]).0 == 1
+    // From inside the folder.
+    let here = blend_fixtures.File.new(.New, "502")
+    here.image("Tiles", "//a.<UDIM>.png", 6, 0)
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("s.blend", here.finish())?
+        assert !inspect("s.blend").is_healthy()
+        std.sys.Fs.write("a.1001.png", [1u8])?
+        assert inspect("s.blend").is_healthy()
+    }
+    // A path that names no file.
+    let root = blend_fixtures.File.new(.New, "502")
+    root.image("Tiles", "/", 6, 0)
+    assert output_of(["/p/s.blend"], [("/p/s.blend", root.finish())]).0 == 1
+    // Only images have tiles.
+    let library = blend_fixtures.File.new(.New, "502")
+    library.library("x", "//<UDIM>.blend", 9, false, 0)
+    library.linked("OBx", 9)
+    assert output_of(["/p/s.blend"], [("/p/s.blend", library.finish()), ("/p/1001.blend", [1u8])]).0 == 1
+}
+
+test "reads files that are much larger than one read" {
+    // Noise that doesn't compress, then 3 MB of zeros that do.
+    let noise: Vec<u8> = []
+    let x: u32 = 1
+    for _ in 0..300_000u64 {
+        x = x ^ (x << 13)
+        x = x ^ (x >> 17)
+        x = x ^ (x << 5)
+        noise.push((x & 255).to_u8())
+    }
+    let zeros: Vec<u8> = Vec.filled(3_000_000, 0)
+    for layout in [blend_fixtures.Layout.Old64, .New] {
+        let f = blend_fixtures.File.new(layout, "402")
+        f.scene("First", 1)
+        f.block("DATA", "Link", 0, noise)
+        f.scene("Second", 2)
+        f.block("DATA", "Link", 0, zeros)
+        f.scene("Third", 3)
+        let plain = f.finish()
+        for bytes in [plain.clone(), std.compress.zstd.compress(plain), std.compress.gzip.compress(plain)] {
+            let (status, out) = output_of(["/s.blend"], [("/s.blend", bytes.clone())])
+            assert status == 0 && out.contains("\"complete\":true") && out.contains("\"scenes\":3}")
+        }
+        // Cut in the middle of a part that is jumped over.
+        let (status, out) = output_of(["/s.blend"], [("/s.blend", plain.view_of()[0..200_000].to_vec())])
+        assert status == 1 && out.contains("\"complete\":false") && out.contains("\"scenes\":1}")
+    }
+}
+
+test "lists only the first items of a library, and counts them all" {
+    let f = blend_fixtures.File.new(.New, "502")
+    f.library("set.blend", "/set.blend", 9, false, 0)
+    for i in 0..21u64 { f.linked("OBtree$i", 9) }
+    let (_, out) = output_of(["/s.blend"], [("/s.blend", f.finish())])
+    assert out.contains("\"item_count\":21") && out.contains("objects/tree19\"]") && !out.contains("tree20")
+}
+
+test "pretty output says the same thing" {
+    let files = project(shot(.New))
+    let flat = output_of(["/p/shot.blend"], files)
+    let pretty = output_of(["--pretty", "/p/shot.blend"], files)
+    assert pretty.1.lines().len() > 10
+    assert std.json.Value.parse(pretty.1)? == std.json.Value.parse(flat.1)?
+}
+
+test "wrong usage exits 2 and the schema is valid JSON" {
+    assert output_of([], []).0 == 2
+    let (status, out) = output_of(["--schema"], [])
+    assert status == 0
+    let _ = std.json.Value.parse(out)?
+}
+
+test "damaged files never crash the command and always give valid JSON" (seed: u64, mut t: std.Tape) {
+    let plain = shot(.New)
+    for whole in [plain.clone(), std.compress.zstd.compress(plain), std.compress.gzip.compress(plain)] {
+        for _ in 0..30 {
+            let bytes = whole.clone()
+            for _ in 0..1 + t.pick(5) {
+                let at = t.pick(bytes.len())
+                bytes[at] = t.pick(256).to_u8()
+            }
+            let (status, out) = output_of(["/p/shot.blend"], project(bytes))
+            assert status < 2
+            let _ = std.json.Value.parse(out)?
+        }
+    }
+}

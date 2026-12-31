@@ -1,0 +1,125 @@
+/// The same reports for agents, over the Model Context Protocol (MCP).
+namespace exrpeek
+
+/// More would crowd everything else out of an agent's memory.
+const MAX_ANSWER: u64 = 100_000
+
+const INSTRUCTIONS: str = "Reads the headers and chunk tables of OpenEXR files, never pixels, so large files are as quick as small ones. For a folder or a sequence, start with summarize_exr. Then use inspect_exr on the files that stand out."
+
+const INSPECT_HELP: str = "Reports what is inside one OpenEXR file as JSON: parts, layers and channels, resolution, windows, compression, fps, timecode and problems. valid=false means the header breaks the spec. complete=false means pixel data is missing, as in a partial copy or an unfinished render. ok=false means the header could not be read, and error says why."
+
+const INSPECT_INPUT: str = r#"{
+  "type": "object",
+  "properties": {
+    "path": { "type": "string", "description": "Full path of the .exr file." },
+    "attributes": { "type": "array", "items": { "type": "string" }, "description": "Header attributes to include in full, by name, such as owner or comments." },
+    "all_attributes": { "type": "boolean", "description": "Include every header attribute, with text over 2000 bytes cut." }
+  },
+  "required": ["path"],
+  "additionalProperties": false
+}"#
+
+const SUMMARIZE_HELP: str = "Checks many OpenEXR files at once and returns one JSON object. groups holds files whose headers match, so an odd frame shows up as a second group. unhealthy_files lists files that are unreadable, invalid or incomplete. Both lists stop at 20 entries, but the counts are complete. It does not look for missing frame numbers."
+
+const SUMMARIZE_INPUT: str = r#"{
+  "type": "object",
+  "properties": {
+    "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Full paths of folders or .exr files. A folder means every .exr file directly inside it." }
+  },
+  "required": ["paths"],
+  "additionalProperties": false
+}"#
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct InspectInput { path: str, attributes: Vec<str> = [], all_attributes: bool = false }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SummarizeInput { paths: Vec<str> }
+
+/// Answers requests on standard input until the client closes it.
+pub fn serve(version: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let session = new_session(version)?
+        let runner = mcp.stdio.Runner.new()
+        while runner.next(mut session)? is .Some(event) {
+            if move event is .CallTool(call) {
+                let result = answer(call.name, call.arguments_raw)
+                let _ = session.reply_tool(call.id, move result)
+            }
+        }
+        0
+    } catch {
+        mcp.Error { message, .. } => {
+            std.sys.Stdio.eprintln("exrpeek: $message")
+            1
+        },
+        mcp.stdio.Error { message, .. } => {
+            std.sys.Stdio.eprintln("exrpeek: $message")
+            1
+        },
+    }
+}
+
+priv fn new_session(version: str) -> mcp.Session fails { mcp.Error } {
+    let read_only = mcp.Tool.Annotations { read_only_hint: .Some(true), open_world_hint: .Some(false) }
+    let catalog = mcp.Catalog.new(tools: [
+        mcp.Tool {
+            name: "inspect_exr", title: .Some("Inspect an EXR file"), description: .Some(INSPECT_HELP.clone()),
+            input_schema: mcp.Schema.parse(INSPECT_INPUT)?, annotations: .Some(read_only.clone()),
+        },
+        mcp.Tool {
+            name: "summarize_exr", title: .Some("Summarize EXR files"), description: .Some(SUMMARIZE_HELP.clone()),
+            input_schema: mcp.Schema.parse(SUMMARIZE_INPUT)?, annotations: .Some(read_only),
+        },
+    ])?
+    let config = mcp.Session.Config { instructions: .Some(INSTRUCTIONS.clone()), ..mcp.Session.Config.new("exrpeek", version.clone()) }
+    mcp.Session.new(move config, move catalog)?
+}
+
+/// A broken EXR file is a normal answer. An error means that the tool was used wrongly.
+priv fn answer(name: str, input: str) -> mcp.Tool.Result needs { std.sys.Fs } {
+    let json: Result<str, str> = try {
+        match name {
+            "inspect_exr" => .Ok(inspect_one(std.json.decode<InspectInput>(input)?)?),
+            "summarize_exr" => .Ok(summarize(std.json.decode<SummarizeInput>(input)?)?),
+            _ => .Err("There is no tool called $name."),
+        }
+    } catch {
+        WrongUse { message } => .Err(message),
+        bad => .Err(bad.format()),
+    }
+    match move json {
+        .Ok(text) => {
+            if text.len() > MAX_ANSWER {
+                return mcp.Tool.Result.error("The answer would be ${text.len()} bytes, and $MAX_ANSWER is the most. Ask for fewer attributes, by name.")
+            }
+            mcp.Tool.Result.text(text)
+        },
+        .Err(message) => mcp.Tool.Result.error(message),
+    }
+}
+
+priv struct WrongUse { message: str }
+
+priv fn inspect_one(input: InspectInput) -> str needs { std.sys.Fs } fails { WrongUse } {
+    check_full(input.path)?
+    if is_folder(input.path) { fail WrongUse { message: "${input.path} is a folder. Use summarize_exr for folders." } }
+    report_json(inspect(input.path), Detail { all: input.all_attributes, names: input.attributes.clone() })
+}
+
+priv fn summarize(input: SummarizeInput) -> str needs { std.sys.Fs } fails { WrongUse, std.json.Bad } {
+    if input.paths.is_empty() { fail WrongUse { message: "Give at least one folder or file in paths." } }
+    for path in input.paths { check_full(path)? }
+    let summary = Summary {}
+    for path in input.paths { let _ = summary.add_all(path) }
+    summary.to_json()?
+}
+
+/// The client doesn't know which folder this program runs in, so a relative path could mean the wrong file.
+priv fn check_full(path: str) fails { WrongUse } {
+    if !std.path.is_abs_in(std.path.host_flavor(), path) {
+        fail WrongUse { message: "Give the full path instead of $path." }
+    }
+}

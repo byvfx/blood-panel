@@ -1,4 +1,4 @@
-"""Runs the six tools on planted samples and saves what they print, for the docs site.
+"""Runs the seven tools on planted samples and saves what they print, for the docs site.
 
     python tools/site/capture.py dist           # writes specimens.json
     python tools/site/capture.py dist --check   # fails if the programs now print something else
@@ -41,6 +41,39 @@ def exr(width=16, height=8):
     return head + table + b"".join(struct.pack("<ii", y, width * 2) + bytes(width * 2) for y in range(height))
 
 
+def blend(images, library, linked):
+    """A small Blender 5.2 file with one scene. Its map describes only the fields used here."""
+    name = lambda code, text: struct.pack("<QQ72s", 0, library_at if code == "ID" else 0, (text if code == "ID" else code + text).encode())
+    library_at = 9
+    structs = {
+        "ID": (88, [("void", "*next"), ("Library", "*lib"), ("char", "name[72]")]),
+        "RenderData": (40, [("int", "sfra"), ("int", "efra"), ("int", "xsch"), ("int", "ysch"), ("short", "size"), ("short", "frs_sec"), ("float", "frs_sec_base"), ("char", "engine[16]")]),
+        "Scene": (128, [("ID", "id"), ("RenderData", "r")]),
+        "Image": (168, [("ID", "id"), ("char", "name[72]"), ("short", "source"), ("char", "_pad[6]")]),
+        "Library": (160, [("ID", "id"), ("char", "name[72]")]),
+        "FileGlobal": (16, [("char", "subvstr[4]"), ("short", "subversion"), ("short", "minversion"), ("Scene", "*curscene")]),
+    }
+    sizes = {"char": 1, "short": 2, "int": 4, "float": 4, "void": 0, **{s: n for s, (n, _) in structs.items()}}
+    types, names, shapes = list(sizes), [], b""
+    for s, (_, fields) in structs.items():
+        shapes += struct.pack("<HH", types.index(s), len(fields))
+        for kind, field in fields:
+            shapes += struct.pack("<HH", types.index(kind), len(names))
+            names.append(field)
+    pad = lambda data: data + bytes(-len(data) % 4)
+    texts = lambda list: pad(struct.pack("<I", len(list)) + b"".join(t.encode() + b"\0" for t in list))
+    dna = b"SDNANAME" + texts(names) + b"TYPE" + texts(types) + b"TLEN" + pad(b"".join(struct.pack("<H", n) for n in sizes.values()))
+    dna += b"STRC" + struct.pack("<I", len(structs)) + shapes
+    block = lambda code, shape, at, data: struct.pack("<4sIQqq", code.encode(), list(structs).index(shape), at, len(data), 1) + data
+    out = b"BLENDER17-01v0502" + block("GLOB", "FileGlobal", 0, struct.pack("<4shhQ", b"  44", 44, 405, 1))
+    out += block("SC", "Scene", 1, name("SC", "Scene") + struct.pack("<iiiihhf16s", 1001, 1096, 1920, 1080, 100, 24, 1, b"CYCLES"))
+    for path in images:
+        out += block("IM", "Image", 2, name("IM", path.rpartition("/")[2]) + struct.pack("<72sh6x", path.encode(), 1))
+    out += block("LI", "Library", library_at, name("LI", library.rpartition("/")[2]) + struct.pack("<72s", library.encode()))
+    out += b"".join(block("ID", "ID", 3, name("ID", item)) for item in linked)
+    return out + block("DNA1", "ID", 0, dna) + block("ENDB", "ID", 0, b"")
+
+
 def capture(base):
     repo = base / "demo"
     repo.mkdir()
@@ -63,13 +96,18 @@ def capture(base):
     shot = base / "shot010"
     put(shot, {f"beauty.{n}.exr": exr() for n in (1001, 1002, 1005, 1006)})
     put(shot, {"beauty.1006.exr": exr()[:-120]})
+    scenes = base / "scenes"
+    scene = blend(["//tex/wood.png", "//tex/rust.png"], "//../assets/crane.blend", ["OBCrane", "MAPaint"])
+    put(scenes, {"shot010.blend": scene, "tex/wood.png": b"x", "shot020.blend": scene[:-900]})
 
     def run(tool, *args, target=repo):
         p = subprocess.run([str(DIST / f"{tool}.exe"), *args, target.as_posix()], cwd=base, env=ENV, capture_output=True, text=True, encoding="utf-8")
         text = p.stdout.replace(base.as_posix(), "C:/work").replace(str(base), "C:\\work").replace(json.dumps(str(base))[1:-1], "C:\\\\work")
         if p.returncode != 1:
             sys.exit(f"{tool}: expected findings, got exit code {p.returncode}\n{p.stdout}{p.stderr}")
-        return json.loads(text)
+        # Most tools print one object. blendpeek prints one for each file.
+        lines = [json.loads(line) for line in text.splitlines()]
+        return lines if len(lines) > 1 else lines[0]
 
     python = pathlib.Path(sys.executable).as_posix()
     out = {
@@ -79,6 +117,7 @@ def capture(base):
         "mutant": run("mutant", "--test", f"{python} tests/test_price.py", "--only", "src/"),
         "exrpeek": run("exrpeek", "--summary", target=shot),
         "framegaps": run("framegaps", target=shot),
+        "blendpeek": run("blendpeek", target=scenes),
     }
     helps = {t: subprocess.run([str(DIST / f"{t}.exe"), "--help"], capture_output=True, text=True, encoding="utf-8", check=True).stdout for t in out}
     return {t: {"report": r, "help": helps[t]} for t, r in out.items()}

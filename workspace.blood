@@ -1,4 +1,4 @@
 Workspace {
-    members: ["framegaps", "exr", "exr_fixtures", "exrpeek", "upkeep", "strays", "docdrift", "branchsweep", "mutant", "publish_gate", "houdini_dll"]
+    members: ["framegaps", "exr", "exr_fixtures", "exrpeek", "blend", "blend_fixtures", "blendpeek", "upkeep", "strays", "docdrift", "branchsweep", "mutant", "publish_gate", "houdini_dll"]
     toolchain: "0.0.26"
 }

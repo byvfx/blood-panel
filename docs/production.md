@@ -28,7 +28,7 @@ git checkout <a commit you have looked at>
 pwsh tools/check.ps1
 ```
 
-You'll find the six programs in `dist`, along with a `SHA256SUMS.txt`. Either way, put the folder on your `PATH` and
+You'll find the seven programs in `dist`, along with a `SHA256SUMS.txt`. Either way, put the folder on your `PATH` and
 you're set, with a few things to know:
 
 - **On another computer** they need the [Microsoft Visual C++
@@ -96,6 +96,35 @@ For EXR files, start with `exrpeek --summary` on a folder. Frames whose headers 
 frame shows up as a second group, and `unhealthy_files` lists broken ones. Then run `exrpeek` on the files that stand
 out.
 
+For Blender files, `blendpeek` saves the agent from starting Blender just to see what a file needs. Point it at a file or
+a folder before a render: anything in `missing` would come out pink, or not at all.
+
+### `exrpeek` as an MCP server
+
+An agent that speaks [MCP](https://modelcontextprotocol.io) doesn't need the command line at all. `exrpeek --mcp` gives
+it two tools: `summarize_exr` for folders and long lists, and `inspect_exr` for a single file. They return the same JSON
+as the command.
+
+In Claude Code, this adds it to all your projects:
+
+```powershell
+claude mcp add --scope user exrpeek -- C:\path\to\exrpeek.exe --mcp
+```
+
+Most other programs want something like this in their settings:
+
+```json
+{ "mcpServers": { "exrpeek": { "command": "C:\\path\\to\\exrpeek.exe", "args": ["--mcp"] } } }
+```
+
+Then ask it something like "which frames in `D:\renders\shot010` are broken, and why?" A few things to know:
+
+- **It only reads,** and never sends anything anywhere itself. But the agent can point it at any file or network folder
+  you can open, and sees the answer.
+- **It wants full paths,** because the agent can't know which folder the server runs in.
+- **Answers stop at 100,000 bytes.** Some files carry whole scripts in their attributes, and I'd rather not feed those to
+  an agent by accident.
+
 ## Read the output
 
 Every repo checker prints one object:
@@ -117,13 +146,23 @@ If you're writing a script, go by `code`. That stays the same, while I may rewor
 | `mutant` | `survived` |
 
 `framegaps` prints one object with a list of `sequences`, or a readable line for each with `--text`. `exrpeek`
-prints one object for each file, and `exrpeek --schema` prints a JSON Schema for it:
+prints one object for each file, and `exrpeek --schema` prints a JSON Schema for it. These are the fields to look at
+first:
 
 | Field | Meaning |
 |---|---|
 | `ok` | The header could be read. If not, `error.code` says why, such as `empty_file` or `not_exr` |
 | `valid` | The header follows the spec: `problems` has no entry with severity `error` |
 | `complete` | All full-size pixel data is in the file. `false` for partial copies and unfinished renders |
+
+`blendpeek` does the same for each Blender file, and has a `--schema` too:
+
+| Field | Meaning |
+|---|---|
+| `ok` | The file could be read. If not, `error.code` says why, such as `not_blend` or `damaged` |
+| `complete` | The whole file is there. `false` for partial copies, and then most other fields are `null` |
+| `missing` | Textures, linked files, sounds and so on that aren't where the file expects them, with the full path it tried |
+| `libraries` | The `.blend` files it links to, and what it takes from each |
 
 ## What each tool can't do
 
@@ -184,6 +223,23 @@ instead of ranges.
 - The range goes for every sequence in the folder. If some have another range, check those on their own.
 - If you render every second frame on purpose, it calls the ones in between missing.
 - An empty file counts as a frame, but `exrpeek` will catch those.
+
+### blendpeek
+
+It reads which files a scene uses and looks whether they're there. It doesn't open them, so a broken texture counts as
+found. A 370 MB file took it about 10 ms, or 0.3 seconds for a compressed one of 320 MB.
+
+I compared it with what Blender 4.2, 5.1 and 5.2 say about their own files, including the ones that come with
+Blender. Files from older versions should work, but I've only tried those on samples I made myself. Some things it doesn't
+do:
+
+- **Sequences and tiles:** for an image sequence it checks the one frame that Blender stores, and for numbered tiles
+  one is enough. `framegaps` can check the rest.
+- **It doesn't follow links further.** If a linked file has missing textures of its own, run `blendpeek` on that one too.
+- **It misses some files:** clips and sounds that only a video-editing strip uses, and anything an add-on or a script
+  loads.
+- **It checks paths on this computer.** `Z:\textures` may exist on the render farm and not on your laptop.
+- Files from the old big-endian computers, such as PowerPC Macs, get `unsupported_version`.
 
 ## Move to a newer Blood
 

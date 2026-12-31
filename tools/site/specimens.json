@@ -165,7 +165,7 @@
     }
    ]
   },
-  "help": "Reports what is inside OpenEXR files as JSON, without reading pixels.\n\nUsage: exrpeek [OPTIONS] [PATH]...\n\nArguments:\n  [PATH]...  EXR files or folders\n\nOptions:\n      --summary      One object for all files, grouping those whose headers match\n      --attrs        Include every attribute, with text over 2000 bytes cut\n      --attr <NAME>  Include this attribute in full (repeatable)\n      --pretty       Indent the JSON\n      --schema       Print the JSON Schema of the output and exit\n  -h, --help         Print help\n  -V, --version      Print version\n\nOutput: one JSON object per line and per file, or one object in all with --summary.\nA folder means every .exr file directly inside it.\n\nExit codes: 0 every file is readable, valid and complete; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  exrpeek beauty.1001.exr\n  exrpeek --summary renders/shot010\n  exrpeek --attr owner --attr comments beauty.1001.exr\n"
+  "help": "Reports what is inside OpenEXR files as JSON, without reading pixels.\n\nUsage: exrpeek [OPTIONS] [PATH]...\n\nArguments:\n  [PATH]...  EXR files or folders\n\nOptions:\n      --summary      One object for all files, grouping those whose headers match\n      --attrs        Include every attribute, with text over 2000 bytes cut\n      --attr <NAME>  Include this attribute in full (repeatable)\n      --pretty       Indent the JSON\n      --schema       Print the JSON Schema of the output and exit\n      --mcp          Answer an agent's requests over MCP on standard input and output\n  -h, --help         Print help\n  -V, --version      Print version\n\nOutput: one JSON object per line and per file, or one object in all with --summary.\nA folder means every .exr file directly inside it.\n\nExit codes: 0 every file is readable, valid and complete; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  exrpeek beauty.1001.exr\n  exrpeek --summary renders/shot010\n  exrpeek --attr owner --attr comments beauty.1001.exr\n\nFor agents: exrpeek --mcp is an MCP server with the tools inspect_exr and summarize_exr.\n"
  },
  "framegaps": {
   "report": {
@@ -187,5 +187,90 @@
    ]
   },
   "help": "Finds missing frames in image sequences.\n\nUsage: framegaps [OPTIONS] [FOLDER]...\n\nArguments:\n  [FOLDER]...  Folders to check, without their subfolders\n\nOptions:\n      --text                Print a line for each sequence instead of JSON\n      --each                With --text, list every missing frame. Gaps of over 1000 frames stay\n                            ranges\n      --range <FIRST-LAST>  The frames each sequence should have, such as 1001-1040\n  -h, --help                Print help\n  -V, --version             Print version\n\nWithout a folder it reads file names from standard input, one per line. It goes by names such as\nbeauty.1001.exr and beauty_1001.exr, and never opens the files. Without --range it can't know about\nframes missing before the first or after the last one. With it, every sequence is checked against\nthat range, and frames outside it are left alone.\n\nExit codes: 0 no gaps, 1 frames are missing, 2 could not check, or no frames found.\n\nExamples:\n  framegaps renders/shot010\n  framegaps --text --range 1001-1040 renders/shot010\n  git ls-files | framegaps\n"
+ },
+ "blendpeek": {
+  "report": [
+   {
+    "schema": "blendpeek/1",
+    "path": "C:/work/scenes/shot010.blend",
+    "ok": true,
+    "complete": true,
+    "file_size": 1529,
+    "compression": "none",
+    "version": "5.2",
+    "subversion": 44,
+    "min_version": "4.5",
+    "contents": {
+     "scenes": 1,
+     "images": 2
+    },
+    "object_types": {},
+    "scenes": [
+     {
+      "name": "Scene",
+      "active": true,
+      "engine": "CYCLES",
+      "frame_start": 1001,
+      "frame_end": 1096,
+      "fps": 24.0,
+      "width": 1920,
+      "height": 1080,
+      "percentage": 100
+     }
+    ],
+    "files": {
+     "found": 1,
+     "missing": 2,
+     "packed": 0
+    },
+    "missing": [
+     {
+      "kind": "library",
+      "name": "crane.blend",
+      "path": "//../assets/crane.blend",
+      "resolved": "C:/work/assets/crane.blend"
+     },
+     {
+      "kind": "image",
+      "name": "rust.png",
+      "path": "//tex/rust.png",
+      "resolved": "C:/work/scenes/tex/rust.png"
+     }
+    ],
+    "libraries": [
+     {
+      "name": "crane.blend",
+      "path": "//../assets/crane.blend",
+      "status": "missing",
+      "item_count": 2,
+      "items": [
+       "objects/Crane",
+       "materials/Paint"
+      ]
+     }
+    ]
+   },
+   {
+    "schema": "blendpeek/1",
+    "path": "C:/work/scenes/shot020.blend",
+    "ok": true,
+    "complete": false,
+    "file_size": 629,
+    "compression": "none",
+    "version": "5.2",
+    "subversion": null,
+    "min_version": null,
+    "contents": {
+     "scenes": 1,
+     "images": 2
+    },
+    "object_types": null,
+    "scenes": null,
+    "files": null,
+    "missing": null,
+    "libraries": null
+   }
+  ],
+  "help": "Reports what is inside Blender files as JSON, without Blender.\n\nUsage: blendpeek [OPTIONS] [PATH]...\n\nArguments:\n  [PATH]...  Blender files or folders\n\nOptions:\n      --files    List every file it uses, not only the missing ones\n      --pretty   Indent the JSON\n      --schema   Print the JSON Schema of the output and exit\n  -h, --help     Print help\n  -V, --version  Print version\n\nOutput: one JSON object per line and per file.\nA folder means every .blend file directly inside it.\n\nExit codes: 0 every file is readable and complete, and all files it uses are there; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  blendpeek shot010.blend\n  blendpeek --files --pretty shot010.blend\n  blendpeek assets\\props\n"
  }
 }

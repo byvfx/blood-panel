@@ -1,0 +1,257 @@
+namespace blend_fixtures
+
+/// The three ways Blender has laid out its files. `New` also has longer names, so that every field after a name is
+/// somewhere else.
+@derive(Copy, Eq, Show)
+pub enum Layout { Old32, Old64, New }
+
+/// Builds a file block by block. The structs are Blender's, cut down to a few fields.
+pub struct File {
+    pub layout: Layout,
+    pub version: str,
+    priv bytes: Vec<u8>,
+}
+
+pub fn File.new(layout: Layout, version: str) -> File {
+    let head = match layout {
+        .Old32 => "BLENDER_v$version",
+        .Old64 => "BLENDER-v$version",
+        .New => "BLENDER17-01v0$version",
+    }
+    File { layout, version: version.clone(), bytes: std.bytes.of_str(head) }
+}
+
+/// Position in the list of `structs`.
+const SHAPES: [str; 16] = [
+    "Link", "ListBase", "ID", "PackedFile", "RenderData", "Scene", "Object", "Image", "Library", "bSound", "VFont",
+    "Volume", "MovieClip", "CacheFile", "FileGlobal", "Mesh",
+]
+
+/// A block with any code and content.
+pub fn File.block(mut f: File, code: str, shape: str, address: u64, data: [u8]) {
+    let index: u32 = 0
+    for i in 0..SHAPES.len() { if SHAPES[i] == shape { index = i.to_u32() } }
+    f.bytes.push_bytes(text(code, 4))
+    if f.layout == .New {
+        f.bytes.push_u32_le(index)
+        f.bytes.push_u64_le(address)
+        f.bytes.push_u64_le(data.len())
+        f.bytes.push_u64_le(1)
+    } else {
+        f.bytes.push_u32_le(data.len().to_u32())
+        f.bytes.push_bytes(f.pointer(address))
+        f.bytes.push_u32_le(index)
+        f.bytes.push_u32_le(1)
+    }
+    f.bytes.push_bytes(data)
+}
+
+/// The end of a healthy file: the map, then the end marker.
+pub fn File.finish(f: File) -> Vec<u8> {
+    let whole = f.clone()
+    whole.block("DNA1", "Link", 0, structs(f.layout))
+    whole.block("ENDB", "Link", 0, [])
+    whole.bytes
+}
+
+/// The same without a map, which no Blender writes.
+pub fn File.finish_without_map(f: File) -> Vec<u8> {
+    let whole = f.clone()
+    whole.block("ENDB", "Link", 0, [])
+    whole.bytes
+}
+
+pub fn File.pointer(f: File, address: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if f.layout == .Old32 { out.push_u32_le(address.to_u32()) } else { out.push_u64_le(address) }
+    out
+}
+
+priv fn text(s: str, size: u64) -> Vec<u8> {
+    let out = std.bytes.of_str(s)
+    if out.len() < size { out.resize_u8(size, 0) }
+    out
+}
+
+priv fn name_size(layout: Layout) -> u64 { if layout == .New { 72 } else { 40 } }
+
+/// What every data-block starts with. `name` begins with the two-letter code.
+pub fn File.id(f: File, name: str, library: u64) -> Vec<u8> {
+    let out = f.pointer(0)
+    out.push_bytes(f.pointer(library))
+    out.push_bytes(text(name, name_size(f.layout)))
+    out
+}
+
+/// Something that has only a name, such as a mesh. `library` is 0 for the file's own.
+pub fn File.add(mut f: File, name: str, address: u64, library: u64) { f.block(name[0..2], "Mesh", address, f.id(name, library)) }
+
+/// Stands for something in a library.
+pub fn File.linked(mut f: File, name: str, library: u64) { f.block("ID", "ID", 1, f.id(name, library)) }
+
+pub fn File.object(mut f: File, name: str, kind: u16) {
+    let data = f.id("OB$name", 0)
+    data.push_bytes(f.pointer(7))
+    for _ in 0..16 { data.push_u32_le(0x3f80_0000) }
+    data.push_bytes(f.pointer(9))
+    data.push_u16_le(kind)
+    data.push_bytes([0; 6])
+    f.block("OB", "Object", 2, data)
+}
+
+pub fn File.image(mut f: File, name: str, path: str, source: u16, packed: u64) {
+    let data = f.id("IM$name", 0)
+    data.push_bytes(text(path, 64))
+    data.push_u16_le(source)
+    data.push_bytes([0; 6])
+    data.push_bytes(f.pointer(0))
+    // The list of packed files: the first and the last.
+    data.push_bytes(f.pointer(packed))
+    data.push_bytes(f.pointer(packed))
+    f.block("IM", "Image", 3, data)
+}
+
+pub fn File.library(mut f: File, name: str, path: str, address: u64, archive: bool, packed: u64) {
+    let data = f.id("LI$name", 0)
+    data.push_bytes(text(path, 64))
+    data.push_u16_le(if archive { 1 } else { 0 })
+    data.push_bytes([0; 6])
+    data.push_bytes(f.pointer(packed))
+    f.block("LI", "Library", address, data)
+}
+
+/// A sound (`SO`) or a font (`VF`).
+pub fn File.sound(mut f: File, code: str, path: str, packed: u64) {
+    let data = f.id("${code}Part", 0)
+    data.push_bytes(text(path, 64))
+    data.push_bytes(f.pointer(packed))
+    f.block(code, if code == "SO" { "bSound" } else { "VFont" }, 4, data)
+}
+
+/// A volume (`VO`), a cache (`CF`) or a movie clip (`MC`), where `kind` says if it is a sequence.
+pub fn File.media(mut f: File, code: str, path: str, kind: u8) {
+    let data = f.id("${code}Part", 0)
+    data.push_bytes(text(path, 64))
+    data.push_bytes([kind, 0, 0, 0, 0, 0, 0, 0])
+    f.block(code, match code { "VO" => "Volume", "CF" => "CacheFile", _ => "MovieClip" }, 5, data)
+}
+
+pub fn File.global(mut f: File, subversion: u16, min_version: u16, scene: u64) {
+    let data = text("  44", 4)
+    data.push_u16_le(subversion)
+    data.push_u16_le(min_version)
+    data.push_bytes(f.pointer(scene))
+    f.block("GLOB", "FileGlobal", 6, data)
+}
+
+/// Frames 1001 to 1096 at 24/1.001 frames a second, 2048 by 858 at 50 percent.
+pub fn File.scene(mut f: File, name: str, address: u64) {
+    let data = f.id("SC$name", 0)
+    for n in [1001u32, 1096, 2048, 858] { data.push_u32_le(n) }
+    data.push_u16_le(50)
+    data.push_u16_le(24)
+    data.push_u32_le(1.001f32.to_bits())
+    data.push_bytes(text("CYCLES", 32))
+    f.block("SC", "Scene", address, data)
+}
+
+/// A shot with a found, a missing and a packed texture, and two libraries.
+pub fn shot(layout: Layout) -> File {
+    let f = File.new(layout, if layout == .New { "502" } else { "402" })
+    f.block("REND", "Link", 0, [1, 2, 3, 4])
+    f.global(44, 405, 100)
+    f.scene("Main", 100)
+    f.scene("Other", 101)
+    f.object("Cube", 1)
+    f.object("Ball", 1)
+    f.object("Cam", 11)
+    f.add("MECube", 200, 0)
+    // Far more geometry than names.
+    f.block("DATA", "Link", 201, [77; 9000])
+    f.image("Wood", "//tex/wood.png", 1, 0)
+    f.image("Lost", "//tex\\lost.png", 1, 0)
+    f.image("Label", "//tex/label.png", 1, 300)
+    f.image("Painted", "", 4, 0)
+    f.library("props.blend", "//libs/props.blend", 400, false, 0)
+    f.linked("OBChair", 400)
+    f.linked("MASteel", 400)
+    f.library("gone.blend", "//libs/gone.blend", 401, false, 0)
+    f.linked("WOSky", 401)
+    f
+}
+
+/// The `DNA1` block: names, types, sizes and structs, each list on a multiple of four bytes.
+pub fn structs(layout: Layout) -> Vec<u8> {
+    let p: u64 = if layout == .Old32 { 4 } else { 8 }
+    let label = name_size(layout)
+    let id = 2 * p + label
+    // Type, size in bytes, and `type name` for each field.
+    let list: Vec<(str, u64, Vec<(str, str)>)> = [
+        ("Link", 2 * p, [("Link", "*next"), ("Link", "*prev")]),
+        ("ListBase", 2 * p, [("void", "*first"), ("void", "*last")]),
+        ("ID", id, [("void", "*next"), ("Library", "*lib"), ("char", "name[$label]")]),
+        ("PackedFile", 4, [("int", "size")]),
+        ("RenderData", 56, [
+            ("int", "sfra"), ("int", "efra"), ("int", "xsch"), ("int", "ysch"), ("short", "size"), ("short", "frs_sec"),
+            ("float", "frs_sec_base"), ("char", "engine[32]"),
+        ]),
+        ("Scene", id + 56, [("ID", "id"), ("RenderData", "r")]),
+        ("Object", id + 2 * p + 72, [
+            ("ID", "id"), ("Object", "*parent"), ("float", "mat[4][4]"), ("void", "(*call)()"), ("short", "type"), ("char", "_pad[6]"),
+        ]),
+        ("Image", id + 72 + 3 * p, [
+            ("ID", "id"), ("char", "name[64]"), ("short", "source"), ("char", "_pad[6]"), ("PackedFile", "*packedfile"), ("ListBase", "packedfiles"),
+        ]),
+        ("Library", id + 72 + p, [
+            ("ID", "id"), ("char", "name[64]"), ("ushort", "flag"), ("char", "_pad[6]"), ("PackedFile", "*packedfile"),
+        ]),
+        ("bSound", id + 64 + p, [("ID", "id"), ("char", "name[64]"), ("PackedFile", "*packedfile")]),
+        ("VFont", id + 64 + p, [("ID", "id"), ("char", "name[64]"), ("PackedFile", "*packedfile")]),
+        ("Volume", id + 72, [("ID", "id"), ("char", "filepath[64]"), ("char", "is_sequence"), ("char", "_pad1[7]")]),
+        ("MovieClip", id + 72, [("ID", "id"), ("char", "name[64]"), ("int", "source"), ("int", "flag")]),
+        ("CacheFile", id + 72, [("ID", "id"), ("char", "filepath[64]"), ("char", "is_sequence"), ("char", "_pad1[7]")]),
+        ("FileGlobal", 8 + p, [("char", "subvstr[4]"), ("short", "subversion"), ("short", "minversion"), ("Scene", "*curscene")]),
+        ("Mesh", id, [("ID", "id")]),
+    ]
+    let types: Vec<(str, u64)> = [("char", 1), ("short", 2), ("ushort", 2), ("int", 4), ("float", 4), ("void", 0)]
+    for s in list { types.push((s.0.clone(), s.1)) }
+
+    let names: Vec<str> = []
+    let shapes: Vec<u8> = []
+    for s in list {
+        shapes.push_u16_le(index_of(types, s.0))
+        shapes.push_u16_le(s.2.len().to_u16())
+        for field in s.2 {
+            shapes.push_u16_le(index_of(types, field.0))
+            shapes.push_u16_le(names.len().to_u16())
+            names.push(field.1.clone())
+        }
+    }
+    let out = std.bytes.of_str("SDNANAME")
+    push_strings(mut out, names)
+    out.push_bytes(std.bytes.of_str("TYPE"))
+    push_strings(mut out, [t.0.clone() for t in types])
+    out.push_bytes(std.bytes.of_str("TLEN"))
+    for t in types { out.push_u16_le(t.1.to_u16()) }
+    pad(mut out)
+    out.push_bytes(std.bytes.of_str("STRC"))
+    out.push_u32_le(list.len().to_u32())
+    out.push_bytes(shapes)
+    out
+}
+
+priv fn index_of(types: [(str, u64)], name: str) -> u16 {
+    for i in 0..types.len() { if types[i].0 == name { return i.to_u16() } }
+    0
+}
+
+priv fn push_strings(mut out: Vec<u8>, list: Vec<str>) {
+    out.push_u32_le(list.len().to_u32())
+    for s in list {
+        out.push_bytes(std.bytes.of_str(s))
+        out.push(0)
+    }
+    pad(mut out)
+}
+
+priv fn pad(mut out: Vec<u8>) { while out.len() % 4 != 0 { out.push(0) } }

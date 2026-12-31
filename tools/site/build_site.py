@@ -20,13 +20,14 @@ TOOLS = [
     ("docdrift", "#e0a526", 74, "Memory: do the docs still match the repo?", "Finds docs that forgot what the repo looks like: broken links, missing folders, flags that don't exist.", "docdrift --command mytool=.\\mytool.exe"),
     ("branchsweep", "#3f9a5f", 50, "Dead tissue: branches and worktrees to clear out", "Finds branches, worktrees and stashes that nobody needs any more, and gives you the git command to look or clean up.", "branchsweep --days 30"),
     ("mutant", "#d8483e", 82, "Immune response: do the tests notice broken code?", "Breaks your code on purpose, in a copy, to see whether your tests notice.", 'mutant --test "python -m pytest -q"'),
-    ("exrpeek", "#4b86c9", 58, "X-ray: what is inside an EXR, and is it whole?", "Looks inside OpenEXR files without reading pixels, and spots broken and half-copied ones.", "exrpeek --summary renders\\shot010"),
+    ("exrpeek", "#4b86c9", 58, "X-ray: what is inside an EXR, and is it whole?", "Looks inside OpenEXR files without reading pixels, and spots broken and half-copied ones. Also works as an MCP server for agents.", "exrpeek --summary renders\\shot010"),
     ("framegaps", "#8b9096", 69, "Cell count: are any frames missing?", "Counts the frames of every sequence in a folder and names the ones that never arrived.", "framegaps renders\\shot010"),
+    ("blendpeek", "#d9782d", 54, "Family history: what does a .blend file depend on?", "Looks inside Blender files without Blender, and names the textures and linked files that are missing.", "blendpeek scenes\\shot010.blend"),
 ]
 
 
 # Where a long name may break on a narrow screen.
-LABELS = {"branchsweep": "branch<wbr>sweep", "framegaps": "frame<wbr>gaps"}
+LABELS = {"branchsweep": "branch<wbr>sweep", "framegaps": "frame<wbr>gaps", "blendpeek": "blend<wbr>peek"}
 
 
 def rows(tool, report):
@@ -34,6 +35,12 @@ def rows(tool, report):
     if tool == "exrpeek":
         texts = {"missing_chunks": "Pixel data is missing.", "truncated": "The file ends too early."}
         return [(c, f["path"], texts[c], None) for f in report["unhealthy_files"] for c in f["codes"]]
+    if tool == "blendpeek":
+        out = []
+        for f in report:
+            if not f["complete"]: out.append(("cut_short", f["path"], "The file ends too early.", None))
+            out += [("missing", m["resolved"], f"This {m['kind'].replace('_', ' ')} isn't there.", None) for m in f["missing"] or []]
+        return out
     if tool == "framegaps":
         return [("missing", s["name"], f"Frames {g['first']} to {g['last']} are missing.", None) for s in report["sequences"] for g in s["missing"]]
     return [(f["code"], f["path"] + (f":{f['line']}" if "line" in f else ""), f["message"], f.get("command")) for f in report["findings"]]
@@ -56,7 +63,7 @@ def report_html(tool, about, specimen, level="h2"):
         + (f"<pre><code>{e(cmd)}</code></pre>" if cmd else "") + '</td><td data-l="Flag"><b class="high">High</b></td></tr>' for c, w, m, cmd in rows(tool, report))
     return f'''<{level}>{e(tool)}</{level}><p>{e(about)}</p>
 <table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody>{body}</tbody></table>
-<details><summary>What the program prints</summary><pre><code>{e(json.dumps(report, ensure_ascii=False))}</code></pre></details>'''
+<details><summary>What the program prints</summary><pre><code>{e(chr(10).join(json.dumps(r, ensure_ascii=False) for r in (report if isinstance(report, list) else [report])))}</code></pre></details>'''
 
 
 def page(name, title, about, body, script=False):
@@ -110,11 +117,11 @@ def home(specimens):
     tubes = "".join(f'<li><button type="button" aria-pressed="{str(i == 0).lower()}" data-tool="{n}">{tube(cap, fill)}<span>{LABELS.get(n, n)}</span></button></li>' for i, (n, cap, fill, *_) in enumerate(TOOLS))
     reports = "".join(f'<section id="r-{n}">{report_html(n, about, specimens[n])}</section>' for n, _, _, _, about, _ in TOOLS)
     order = "".join(f'<tr><td><a href="tools.html#{n}">{n}</a></td><td>{test}</td></tr>' for n, _, _, test, *_ in TOOLS)
-    return page("index.html", "blood-panel: blood work for your repo", "Six small command-line tools written in Blood. Four check any git repo for clutter and gaps, two check VFX image sequences.", f'''
+    return page("index.html", "blood-panel: blood work for your repo", "Seven small command-line tools written in Blood. Four check any git repo for clutter and gaps, three look after VFX files.", f'''
 <main><section class="band hero"><div><h1>Blood work for your repo</h1>
-<p>Six small command-line tools that tell you what's wrong with it. Like any blood test, they stop there. The treatment is up to you.</p></div>
+<p>Seven small command-line tools that tell you what's wrong with it. Like any blood test, they stop there. The treatment is up to you.</p></div>
 <ul class="rack">{tubes}</ul></section>
-<section class="band lab"><div class="sheet"><dl><div><dt>Patient</dt><dd>A repo and a shot, made ill on purpose</dd></div><div><dt>Normal range</dt><dd>0 findings</dd></div><div><dt>Lab</dt><dd>The real programs, run on both</dd></div></dl>
+<section class="band lab"><div class="sheet"><dl><div><dt>Patient</dt><dd>A repo, a shot and two scenes, made ill on purpose</dd></div><div><dt>Normal range</dt><dd>0 findings</dd></div><div><dt>Lab</dt><dd>The real programs, run on all of them</dd></div></dl>
 <div id="reports" aria-live="polite">{reports}</div></div></section>
 <section class="band split" id="mutant-toy"><div><h2>Why break code on purpose?</h2>
 <p>All your tests pass. Great! But would they still pass if the code were wrong? <code>mutant</code> finds out by breaking one thing at a time and running your tests again.</p>
@@ -130,16 +137,23 @@ def home(specimens):
 
 
 def tools_page(specimens):
-    parts = "".join(f'''<section class="tool" id="{n}">{tube(cap, fill)}<div>{report_html(n, about, specimens[n])}
-<h3>Order this test</h3><pre><code>{e(run)}</code></pre><details><summary>All options</summary><pre><code>{e(specimens[n]["help"])}</code></pre></details></div></section>''' for n, cap, fill, _, about, run in TOOLS)
-    jump = "".join(f'<a href="#{n}">{n}</a>' for n, *_ in TOOLS)
-    return page("tools.html", "The panel · blood-panel", "What each of the six tools finds, with real output and every option.", f'<div class="band doc"><nav class="toc" aria-label="Tools">{jump}</nav><main><h1>The panel</h1><p>I planted some trouble in a repo and a shot folder, then sent in all six tools. This is what they really said: a script runs the programs and saves what they print.</p>{parts}</main></div>')
+    def found(tool):
+        count = len(rows(tool, specimens[tool]["report"]))
+        return f"{count} finding{'' if count == 1 else 's'}"
+
+    cards = "".join(f'''<li><a class="card" href="#{n}">{tube(cap, fill)}<span><strong>{n}</strong><span>{e(about)}</span><b class="high">{found(n)}</b></span></a></li>'''
+                    for n, cap, fill, _, about, _ in TOOLS)
+    # Only the report in the address is shown, so the cards work without a script.
+    reports = "".join(f'''<section class="report" id="{n}">{report_html(n, about, specimens[n])}
+<h3>Order this test</h3><pre><code>{e(run)}</code></pre><details><summary>All options</summary><pre><code>{e(specimens[n]["help"])}</code></pre></details><p><a href="#panel">Back to all seven</a></p></section>''' for n, _, _, _, about, run in TOOLS)
+    return page("tools.html", "The panel · blood-panel", "What each of the seven tools finds, with real output and every option.", f'''<main class="band"><h1 id="panel">The panel</h1>
+<p>I planted some trouble in a repo, a shot folder and two Blender scenes, then sent in all seven tools. Pick one to see what it really said: a script runs the programs and saves what they print.</p><ul class="cards">{cards}</ul>{reports}</main>''')
 
 
 def notes_text():
     ideas = (REPO / "IDEAS.md").read_text(encoding="utf-8")
     learned = re.search(r"^## What I've learned so far\n(.*?)(?=^## )", ideas, re.S | re.M)[1]
-    return f"# Lab notes\n\n{learned.strip()}\n\n## What could come next\n\nThe [project ideas](https://github.com/byvfx/blood-panel/blob/main/IDEAS.md) are in the repo.\n".replace("From `framegaps`", "## The language\n\nFrom `framegaps`").replace("From the repo checkers,", "## Testing\n\nFrom the repo checkers,").replace("From `publish_gate`", "## Proving a rule\n\nFrom `publish_gate`").replace("From `houdini_dll`", "## Inside Houdini\n\nFrom `houdini_dll`").replace("From the review of", "## Git and Python surprises\n\nFrom the review of")
+    return f"# Lab notes\n\n{learned.strip()}\n\n## What could come next\n\nThe [project ideas](https://github.com/byvfx/blood-panel/blob/main/IDEAS.md) are in the repo.\n".replace("From `framegaps`", "## The language\n\nFrom `framegaps`").replace("From the repo checkers,", "## Testing\n\nFrom the repo checkers,").replace("From `publish_gate`", "## Proving a rule\n\nFrom `publish_gate`").replace("From `houdini_dll`", "## Inside Houdini\n\nFrom `houdini_dll`").replace("From the MCP server", "## Talking to agents\n\nFrom the MCP server").replace("From `blendpeek`", "## Reading Blender files\n\nFrom `blendpeek`").replace("From the review of", "## Git and Python surprises\n\nFrom the review of")
 
 
 def check_links(out):
@@ -164,7 +178,7 @@ def main():
     pages = {
         "index.html": home(specimens), "tools.html": tools_page(specimens),
         "production.html": doc_page("production.html", "docs/production.md", read("docs/production.md"), "The tools in git hooks, CI and coding agents, and what each one can't do."),
-        "using-blood.html": doc_page("using-blood.html", "docs/using-blood.md", read("docs/using-blood.md"), "The traps I hit building six small tools in Blood, what I liked, and whether I'd use it again."),
+        "using-blood.html": doc_page("using-blood.html", "docs/using-blood.md", read("docs/using-blood.md"), "The traps I hit building seven small tools in Blood, what I liked, and whether I'd use it again."),
         "model-test.html": doc_page("model-test.html", "docs/model-test.md", read("docs/model-test.md"), "Four Claude models each wrote the same program in Blood from the docs alone. How they did, and what I learned."),
         "notes.html": doc_page("notes.html", "NOTES.md", notes_text(), "What I learned about Blood, git and Python while making the tools."),
     }

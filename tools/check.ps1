@@ -18,7 +18,7 @@ param(
 $ErrorActionPreference = "Stop"
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot "..")
-$tools = "exrpeek", "framegaps", "strays", "docdrift", "branchsweep", "mutant"
+$tools = "exrpeek", "blendpeek", "framegaps", "strays", "docdrift", "branchsweep", "mutant"
 
 Write-Host "== check, lint and test"
 blood check
@@ -31,6 +31,9 @@ foreach ($t in $tools) { blood build "$t.main" -o (Join-Path $Out "$t.exe") }
 
 Write-Host "== try the programs on repos and folders made for the purpose"
 & $Python tools/verify_upkeep.py $Out
+
+Write-Host "== talk to exrpeek as an agent would"
+& $Python tools/verify_mcp.py $Out
 
 Write-Host "== try the Houdini DLL from Python"
 # Not in $Out, because it is an example and doesn't belong in a release.

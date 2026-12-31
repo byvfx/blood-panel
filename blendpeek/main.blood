@@ -1,0 +1,79 @@
+namespace blendpeek
+
+/// Reports what is inside Blender files as JSON, without Blender.
+@derive(cli.Command)
+@cli.Command(name: "blendpeek", version: "0.2.0", after_help: "Output: one JSON object per line and per file.\nA folder means every .blend file directly inside it.\n\nExit codes: 0 every file is readable and complete, and all files it uses are there; 1 at least one is not; 2 wrong usage.\n\nExamples:\n  blendpeek shot010.blend\n  blendpeek --files --pretty shot010.blend\n  blendpeek assets\\props\n")
+pub struct Args {
+    @cli.Command(help: "List every file it uses, not only the missing ones")
+    files: bool,
+    @cli.Command(help: "Indent the JSON")
+    pretty: bool,
+    @cli.Command(help: "Print the JSON Schema of the output and exit")
+    schema: bool,
+    @cli.Command(positional: true, help: "Blender files or folders", value_name: "PATH")
+    paths: Vec<str>,
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try {
+        run(cli.parse<Args>(std.os.args())?)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("blendpeek: $kind $path")
+            1
+        },
+        std.json.Bad { .. } => {
+            std.sys.Stdio.eprintln("blendpeek: internal error: wrote invalid JSON")
+            1
+        },
+        u => cli.report(u),
+    }
+}
+
+pub fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    if args.schema {
+        std.sys.Stdio.write_out(OUTPUT_SCHEMA)?
+        return 0
+    }
+    if args.paths.is_empty() {
+        std.sys.Stdio.eprintln("blendpeek: give at least one file or folder, or --help")
+        return 2
+    }
+    let healthy = true
+    for path in args.paths {
+        let files = expand(path)
+        if files.is_empty() {
+            healthy = false
+            if !emit(report_json(no_blend_files(path), args.files), args.pretty)? { return 1 }
+        }
+        for file in files {
+            let r = inspect(file)
+            if !r.is_healthy() { healthy = false }
+            if !emit(report_json(r, args.files), args.pretty)? { return 1 }
+        }
+    }
+    if healthy { 0 } else { 1 }
+}
+
+priv fn no_blend_files(path: str) -> Report {
+    let failure = Failure { code: "no_blend_files", message: "This folder has no .blend files directly inside it." }
+    Report { path: path.clone(), file_size: 0, contents: .Err(failure) }
+}
+
+/// A folder's `.blend` files by name, or the path itself. `inspect` reports a path that can't be opened.
+priv fn expand(path: str) -> Vec<str> needs { std.sys.Fs } {
+    let entries = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => return [path.clone()] }
+    let files = [
+        std.path.join(path, e.name) for e in entries
+        if e.kind != .Dir && std.text.lower(e.name).ends_with(".blend")
+    ]
+    files.sort()
+    files
+}
+
+/// Writes one line. False means the reader has closed the pipe.
+priv fn emit(json: str, pretty: bool) -> bool needs { std.sys.Stdio } fails { std.sys.IoError, std.json.Bad } {
+    let line = if pretty { std.json.format_pretty(json)? } else { json.clone() }
+    if !line.ends_with("\n") { line.push("\n") }
+    std.sys.Stdio.write_out_or_broken_pipe(line)?
+}

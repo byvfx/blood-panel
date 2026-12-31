@@ -1,7 +1,7 @@
 namespace exrpeek
 
 /// Runs the command on in-memory files and returns the exit code and standard output.
-priv fn output_of(args: Vec<str>, files: Vec<(str, Vec<u8>)>) -> (u8, str) {
+fn output_of(args: Vec<str>, files: Vec<(str, Vec<u8>)>) -> (u8, str) {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         try {
             for f in files {
@@ -175,6 +175,20 @@ test "a summary groups matching frames and singles out odd and broken ones" {
     assert out.contains("\"count\":11,")
     assert out.contains("a.1012.exr\",\"last\"")
     assert out.contains("a.1013.exr\",\"codes\":[\"empty_file\"]")
+}
+
+test "a summary's exit code says whether everything is healthy" {
+    let files: Vec<(str, Vec<u8>)> = [("/good/a.exr", plain()), ("/mixed/a.exr", [1u8]), ("/mixed/b.exr", plain()), ("/none/a.txt", [1u8])]
+    assert output_of(["--summary", "/good"], files).0 == 0
+    assert output_of(["--summary", "/mixed"], files).0 == 1
+    assert output_of(["--summary", "/none"], files).0 == 1
+    assert output_of(["--summary", "/none", "/good"], files).0 == 1
+}
+
+test "goes on after a folder without EXR files" {
+    let (status, out) = output_of(["/none", "/a.exr"], [("/none/a.txt", [1u8]), ("/a.exr", plain())])
+    assert status == 1
+    assert out.contains("no_exr_files") && out.contains("\"path\":\"/a.exr\"")
 }
 
 test "a summary names each kind of problem once" {

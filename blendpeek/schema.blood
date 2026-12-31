@@ -1,0 +1,104 @@
+namespace blendpeek
+
+/// What `--schema` prints.
+pub const OUTPUT_SCHEMA: str = r##"{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "blendpeek/1",
+  "description": "One object per file. New fields may appear without a new version.",
+  "oneOf": [{ "$ref": "#/$defs/file" }, { "$ref": "#/$defs/failure" }],
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": ["schema", "path", "ok", "complete", "file_size", "compression", "version", "subversion", "min_version", "contents", "object_types", "scenes", "files", "missing", "libraries"],
+      "properties": {
+        "schema": { "const": "blendpeek/1" },
+        "path": { "type": "string" },
+        "ok": { "const": true, "description": "The file could be read. It may still be cut short, or miss files it uses." },
+        "complete": { "type": "boolean", "description": "false means that the file is cut short. Then contents counts what is left, and the fields that can be null are, because the file's own map was at its end." },
+        "file_size": { "type": "integer" },
+        "compression": { "enum": ["none", "zstd", "gzip"] },
+        "version": { "type": "string", "description": "The Blender version that saved the file, such as 5.2." },
+        "subversion": { "type": ["integer", "null"], "description": "Blender's internal file version within that release. Not the last number of a release such as 5.2.1." },
+        "min_version": { "type": ["string", "null"], "description": "Blender's own word for the oldest version that should open this file." },
+        "contents": { "$ref": "#/$defs/counts", "description": "Data-blocks in the file by kind, named as in bpy.data. Linked ones are under libraries instead." },
+        "object_types": { "anyOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }] },
+        "scenes": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "object",
+            "required": ["name", "active", "engine", "frame_start", "frame_end", "fps", "width", "height", "percentage"],
+            "properties": {
+              "name": { "type": "string" },
+              "active": { "type": "boolean", "description": "The scene that was open when the file was saved." },
+              "engine": { "type": ["string", "null"], "description": "As stored, such as CYCLES or BLENDER_EEVEE." },
+              "frame_start": { "type": ["integer", "null"] },
+              "frame_end": { "type": ["integer", "null"] },
+              "fps": { "type": ["number", "null"] },
+              "width": { "type": ["integer", "null"] },
+              "height": { "type": ["integer", "null"] },
+              "percentage": { "type": ["integer", "null"], "description": "Percent of width and height that is rendered." }
+            }
+          }
+        },
+        "files": {
+          "type": ["object", "null"],
+          "description": "How many files this one uses: textures, movie clips, sounds, fonts, volumes, caches and libraries.",
+          "required": ["found", "missing", "packed"],
+          "properties": {
+            "found": { "type": "integer" },
+            "missing": { "type": "integer" },
+            "packed": { "type": "integer", "description": "A copy is inside the .blend file, so no file on disk is needed." }
+          }
+        },
+        "missing": { "type": ["array", "null"], "items": { "$ref": "#/$defs/used" } },
+        "libraries": {
+          "type": ["array", "null"],
+          "description": "Other .blend files that this one links to directly.",
+          "items": {
+            "type": "object",
+            "required": ["name", "path", "status", "item_count", "items"],
+            "properties": {
+              "name": { "type": "string" },
+              "path": { "type": "string" },
+              "status": { "$ref": "#/$defs/status" },
+              "item_count": { "type": "integer" },
+              "items": { "type": "array", "maxItems": 20, "items": { "type": "string" }, "description": "The first of the things it takes from there, such as objects/Chair." }
+            }
+          }
+        },
+        "all_files": { "type": "array", "description": "With --files.", "items": { "$ref": "#/$defs/used" } }
+      }
+    },
+    "failure": {
+      "type": "object",
+      "required": ["schema", "path", "ok", "error"],
+      "properties": {
+        "schema": { "const": "blendpeek/1" },
+        "path": { "type": "string" },
+        "ok": { "const": false },
+        "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "enum": ["not_found", "denied", "io_error", "changed_while_reading", "no_blend_files", "empty_file", "not_blend", "unsupported_version", "truncated_header", "damaged"] },
+            "message": { "type": "string" }
+          }
+        }
+      }
+    },
+    "counts": { "type": "object", "additionalProperties": { "type": "integer" } },
+    "status": { "enum": ["found", "missing", "packed"] },
+    "used": {
+      "type": "object",
+      "required": ["kind", "name", "path", "resolved"],
+      "properties": {
+        "status": { "$ref": "#/$defs/status", "description": "Only in all_files." },
+        "kind": { "enum": ["library", "image", "movie_clip", "sound", "font", "volume", "cache"] },
+        "name": { "type": "string", "description": "Its name in Blender." },
+        "path": { "type": "string", "description": "As Blender stores it. // at the start means the folder of the .blend file." },
+        "resolved": { "type": "string", "description": "Where that is on this computer. For numbered tiles, one is enough. For a sequence, this is the one frame Blender stores." }
+      }
+    }
+  }
+}
+"##

@@ -1,0 +1,124 @@
+namespace exrpeek
+
+/// Calls a tool on in-memory files. Returns whether it reported an error, and the text.
+priv fn call(tool: str, input: str, files: Vec<(str, Vec<u8>)>) -> (bool, str) {
+    provide { std.sys.MemFs } {
+        try {
+            for f in files {
+                std.sys.Fs.make_dir_all(std.path.parent(f.0)?)?
+                std.sys.Fs.write(f.0, f.1)?
+            }
+            let result = answer(tool, input)
+            assert result.content.len() == 1
+            match result.content[0] { .Text(text) => (result.is_error(), text.clone()), _ => (true, "not text") }
+        } catch {
+            std.sys.IoError { path, .. } => (true, "io error $path"),
+            NotFound { .. } => (true, "a file without a folder"),
+        }
+    }
+}
+
+priv fn frame(spec: exr_fixtures.Spec) -> Vec<u8> { exr_fixtures.single(spec) }
+priv fn healthy() -> Vec<u8> { frame(exr_fixtures.Spec {}) }
+
+/// What the command prints, without the line end.
+priv fn printed(args: Vec<str>, files: Vec<(str, Vec<u8>)>) -> str { output_of(args, files).1.trim() }
+
+test "inspect_exr says the same as the command" {
+    let files: Vec<(str, Vec<u8>)> = [("/r/a.exr", healthy())]
+    assert call("inspect_exr", "{\"path\":\"/r/a.exr\"}", files) == (false, printed(["/r/a.exr"], files))
+    let all = printed(["--attrs", "/r/a.exr"], files)
+    assert call("inspect_exr", "{\"path\":\"/r/a.exr\",\"all_attributes\":true}", files) == (false, all.clone())
+    let one = printed(["--attr", "compression", "/r/a.exr"], files)
+    assert call("inspect_exr", "{\"path\":\"/r/a.exr\",\"attributes\":[\"compression\"]}", files) == (false, one.clone())
+    // Three different answers, so the options really arrive.
+    assert one != all && one.contains("\"attributes\"") && !printed(["/r/a.exr"], files).contains("\"attributes\"")
+}
+
+test "summarize_exr says the same as the command, for folders and files" {
+    let files: Vec<(str, Vec<u8>)> = [("/r/a.1.exr", healthy()), ("/r/a.2.exr", healthy()), ("/s/b.exr", [1u8, 2, 3])]
+    let (error, text) = call("summarize_exr", "{\"paths\":[\"/r\",\"/s/b.exr\"]}", files)
+    assert !error
+    assert text == printed(["--summary", "/r", "/s/b.exr"], files)
+    assert text.contains("\"files\":3,\"healthy\":2,\"unhealthy\":1")
+}
+
+test "a broken or missing file is an answer, not an error" {
+    let (error, text) = call("inspect_exr", "{\"path\":\"/r/a.exr\"}", [("/r/a.exr", [1u8, 2, 3])])
+    assert !error && text.contains("\"ok\":false") && text.contains("\"not_exr\"")
+    let (missing_error, missing) = call("inspect_exr", "{\"path\":\"/r/b.exr\"}", [])
+    assert !missing_error && missing.contains("\"not_found\"")
+    let (none_error, none) = call("summarize_exr", "{\"paths\":[\"/r\"]}", [("/r/notes.txt", [1u8])])
+    assert !none_error && none.contains("\"no_exr_files\"")
+}
+
+test "wrong use is an error that says what to do" {
+    let files: Vec<(str, Vec<u8>)> = [("/r/a.exr", healthy())]
+    let calls: Vec<(str, str, str)> = [
+        ("inspect_exr", "{\"path\":\"a.exr\"}", "full path"),
+        ("inspect_exr", "{\"path\":\"\"}", "full path"),
+        ("summarize_exr", "{\"paths\":[\"/r\",\"r\"]}", "full path"),
+        ("inspect_exr", "{\"path\":\"/r\"}", "summarize_exr"),
+        ("summarize_exr", "{\"paths\":[]}", "at least one"),
+        ("inspect_exr", "{}", "path"),
+        ("inspect_exr", "{\"path\":7}", "path"),
+        ("inspect_exr", "{\"path\":\"/r/a.exr\",\"attribute\":[\"owner\"]}", "attribute"),
+        ("delete_exr", "{}", "no tool"),
+    ]
+    for c in calls {
+        let (error, text) = call(c.0, c.1, files)
+        assert error
+        assert text.contains(c.2)
+    }
+}
+
+@target(os: "windows")
+test "knows full Windows paths from relative ones" {
+    for path in ["C:\\\\r\\\\a.exr", "C:/r/a.exr", "\\\\\\\\server\\\\share\\\\a.exr"] {
+        let (error, text) = call("inspect_exr", "{\"path\":\"$path\"}", [])
+        assert !error && text.contains("\"ok\":false")
+    }
+    for path in ["C:a.exr", "r\\\\a.exr", "..\\\\a.exr"] {
+        let (error, text) = call("inspect_exr", "{\"path\":\"$path\"}", [])
+        assert error && text.contains("full path")
+    }
+}
+
+/// A file whose `notes` attribute has this many characters.
+priv fn with_notes(length: u64) -> Vec<(str, Vec<u8>)> {
+    [("/r/a.exr", frame(exr_fixtures.Spec { extra: exr_fixtures.attribute("notes", "string", "x".repeat(length)) }))]
+}
+
+test "refuses an answer that is too long and says how to get a shorter one" {
+    let ask = "{\"path\":\"/r/a.exr\",\"attributes\":[\"notes\"]}"
+    // Lengths with as many digits as the ones below, because the sizes are in the answer too.
+    let around = call("inspect_exr", ask, with_notes(90_000)).1.len() - 90_000
+    let most = MAX_ANSWER - around
+    let (fits, longest) = call("inspect_exr", ask, with_notes(most))
+    assert !fits && longest.len() == MAX_ANSWER
+    let (error, text) = call("inspect_exr", ask, with_notes(most + 1))
+    assert error && text.contains("Ask for fewer attributes") && text.len() < 200
+    // Cut to 2000 bytes, it fits.
+    assert !call("inspect_exr", "{\"path\":\"/r/a.exr\",\"all_attributes\":true}", with_notes(most + 1)).0
+}
+
+test "--mcp takes nothing else" {
+    let others: Vec<Vec<str>> = [["--summary"], ["--attrs"], ["--attr", "owner"], ["--pretty"], ["--schema"], ["/r/a.exr"]]
+    for other in others {
+        let args: Vec<str> = ["--mcp"]
+        for word in other { args.push(word.clone()) }
+        assert output_of(args, [("/r/a.exr", healthy())]) == (2, "")
+    }
+}
+
+test "both tools are listed as read-only" {
+    let session = new_session("1.2.3")?
+    let _ = session.feed("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"t\",\"version\":\"1\"}}}")
+    let _ = session.feed("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+    let out = session.take_outbound()
+    assert out.len() == 2
+    let (hello, tools) = (std.text.from_utf8(out[0].bytes.view_of().to_vec())?, std.text.from_utf8(out[1].bytes.view_of().to_vec())?)
+    assert hello.contains("\"serverInfo\":{\"name\":\"exrpeek\",\"version\":\"1.2.3\"}")
+    assert tools.contains("\"inspect_exr\"") && tools.contains("\"summarize_exr\"")
+    assert tools.split("\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false}").len() == 3
+}

@@ -1,0 +1,6 @@
+/// `blend`: reads Blender's `.blend` files from bytes. It never touches files and needs no Blender.
+Package {
+    name: "blend"
+    test_deps: [Dep { name: "blend_fixtures" }]
+    caps: []
+}
