@@ -17,7 +17,7 @@ NAV = [("index.html", "Home"), ("tools.html", "The panel"), ("production.html", 
 # Name, cap colour, how full the tube is, what it tests, one line about it, how to run it.
 TOOLS = [
     ("strays", "#8e6bbf", 62, "What did I accidentally commit?", "Checks tracked filenames and sizes for things like .env files, renders and backups. It doesn't read the contents.", "strays"),
-    ("docdrift", "#e0a526", 74, "Do the docs still match the repo?", "Checks links, folders and documented command flags against the repo and the help output you supply.", "docdrift --command mytool=.\\mytool.exe"),
+    ("docdrift", "#e0a526", 74, "Do the docs still match the repo?", "Checks links, folders and documented command flags against the repo and each command's own help.", "docdrift --command mytool=.\\mytool.exe"),
     ("branchsweep", "#3f9a5f", 50, "What did I leave behind?", "Lists old branches, worktrees and stashes. Review the suggested commands before running them.", "branchsweep --days 30"),
     ("mutant", "#d8483e", 82, "Would the tests catch a change?", "Makes one small change in a copy of the repo and runs your tests. If they still pass, you can see exactly what changed.", 'mutant --test "python -m pytest -q"'),
     ("exrpeek", "#4b86c9", 58, "Is the EXR complete?", "Reads EXR headers and checks for incomplete files without decoding the pixels. You can also run it as an MCP server.", "exrpeek --summary renders\\shot010"),
