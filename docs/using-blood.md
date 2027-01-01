@@ -1,12 +1,12 @@
 # What I learned using Blood
 
-I built eight small tools, one proof and a DLL for Houdini in Blood 0.0.26, on Windows. These are my notes from doing that: what tripped me
-up, what I liked, and whether I'd use it again. It only covers the parts of Blood I've used. For the whole language, the
-compiler comes with its own manual, `blood guide`, and it's a good one.
+I spent a few days trying Blood 0.0.26 on Windows 11. Most of that time went into eight small CLI tools. I also tried checking an approval rule and calling a Blood DLL from Houdini.
+
+If you're trying it yourself, `blood guide` ships with the compiler. These are the bits I had to figure out as I went.
 
 ## Traps I hit
 
-I walked into every one of these.
+The one that took a little explaining was a test that passed in memory and failed on disk. The in-memory filesystem uses Unix paths, even when I'm on Windows.
 
 | What happened | What worked for me |
 |---|---|
@@ -26,8 +26,7 @@ I walked into every one of these.
 
 ## What I liked
 
-**A function says what it needs.** This one can use git and nothing else from outside. If a line that reads a file
-sneaks in, `blood check` refuses it:
+Here's the function I use to find the top of a Git repo. The part I like is `needs { Git }`. If I add a filesystem read without declaring it, `blood check` catches it.
 
 ```rust
 pub fn top_folder(folder: str) -> str needs { Git } fails { GitFailed } {
@@ -35,8 +34,7 @@ pub fn top_folder(folder: str) -> str needs { Git } fails { GitFailed } {
 }
 ```
 
-**Tests can fake all of it.** This became my favourite part. `provide` swaps the real thing for a fake, with no mocking
-library. In the tests of `framegaps`, the files exist only in memory. I made git a service too, in
+For testing, I can swap in a fake with `provide`. In the tests of `framegaps`, the files exist only in memory. I made git a service too, in
 [`upkeep/git.blood`](../upkeep/git.blood), so the tests of `mutant` run against a fake git with canned answers.
 
 **Failures are in the signature.** `fails { GitFailed }` lists what can go wrong, and code that forgets to deal with it
@@ -62,7 +60,7 @@ edits.
 
 ## A Blood function inside Houdini
 
-I also wondered whether Blood could do some real number crunching where I work: in Houdini. So I wrote
+I was curious how much time I'd lose getting point data in and out of Houdini. I wrote
 [noise that moves points](../houdini_dll/noise.blood), built it as a DLL, and called it from a Python SOP. It works
 in Houdini 21 and 22.
 
@@ -77,23 +75,14 @@ how long they took for a million points with three octaves, on my 32-thread comp
 | Blood, whole node | | 21 ms |
 | VEX's own `noise()`, whole node | | 9 ms |
 
-What I make of that:
+The number I found interesting was 21 ms. The function took 10 ms, so I spent about as much time moving the points back and forth as I did running the noise.
 
-- **Blood is about as fast as Rust here.** Don't read much into the 15 ms: my Rust version starts new threads on every
-  call, while Blood keeps its threads around.
-- **It beats VEX that I write myself** by about six times, even with the copying.
-- **It doesn't beat what's already in Houdini.** VEX's own noise is different noise, but it's what I'd normally use, and
-  it's twice as fast. Half of the Blood node's time goes into copying the points out of Houdini and back.
+For comparison, the VEX version I wrote took 125 ms. Houdini's built-in `noise()` took 9 ms and uses a different algorithm. I'd still use that for noise. For something I couldn't get out of VEX, I'd try the DLL again.
 
-So for noise there's no reason to bother. For something VEX doesn't have, I'd consider it. It's one test on one
-computer, and [the script](../tools/houdini/compare_in_houdini.py) is there if you want your own numbers.
+I wouldn't draw much from the five milliseconds between Rust and Blood. My Rust version starts threads on every call and Blood keeps them around. This was one test on my machine. Here's [the script](../tools/houdini/compare_in_houdini.py) if you want to run it.
 
 ## Would I use it again?
 
-For small tools, yes. After three days and eight tools, the compiler and its error messages had won me over. Tests are a
-pleasure to write when everything outside can be faked. The only bug I ran into was in the standard library, not the
-compiler, and that's impressive for something this young.
+For small tools, yes. I liked the compiler messages and how little setup it took to test against a fake filesystem or a fake Git repo. I'd stick to things I can rebuild for now. Windows support is experimental and a compiler update can mean changing the code.
 
-But releases break code, Windows support is experimental, and there's little out there to copy from. So I'd use it for
-things I could rebuild, and hold off on anything I couldn't. My [lab notes](../IDEAS.md) have
-the smaller findings.
+I kept the [lab notes](../IDEAS.md) if you're curious about the other things I ran into.

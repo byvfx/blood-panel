@@ -102,16 +102,16 @@ Open a PNG sequence, scrub, play, and compare two versions.
 
 ## What I've learned so far
 
-From `framegaps` and `exrpeek`, 2026-12-28, on Windows with Blood 0.0.26:
+From `framegaps` and `exrpeek` on Windows 11 with Blood 0.0.26 (2026-12-28)
 
 - `framegaps` compiled and passed its tests on the first try, written only from the docs.
 - Compiler errors point at the exact spot and usually give the fix. Lint found two tests that could pass without
   checking anything.
 - The full native test run takes about 7 seconds, and `exrpeek.exe` is under 1 MB.
 - Tests that use in-memory files need native builds, so on Windows they need LLVM installed.
-- I hit no compiler bugs, which is impressive for something this young.
+- I didn't run into a compiler bug in either tool.
 
-From the repo checkers, 2026-12-29:
+From the repo checkers, 2026-12-29. A couple of these only showed up when I ran the tools outside the tests.
 
 - Swapping git, the file system and other programs for fakes in tests is easy, because each is a service. I'd miss this
   in other languages.
@@ -171,9 +171,9 @@ From `blendsweep`, 2026-12-30:
 - The two Blender tools share a package that may read files. The path patterns were in one that may also start programs,
   so I split them off. `blendsweep` shouldn't be able to run anything, and now its list of permissions says so.
 
-From the review of the repo checkers, about git and Python:
+From the review of the Git tools. These are worth checking if you run them in a hook or use Python for the tests.
 
-- `git worktree remove` deletes ignored files without asking. There goes your `.env`.
+- `git worktree remove` deletes ignored files without asking. I check for a local `.env` before removing a worktree.
 - `GIT_DIR` overrides `git -C`, so a tool started from a git hook can end up in another repo.
 - In a partial clone, asking for a file's size downloads it. `GIT_NO_LAZY_FETCH` did nothing in git 2.43, but
   `GIT_ALLOW_PROTOCOL=none` makes git fail instead.

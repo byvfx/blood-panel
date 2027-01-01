@@ -16,14 +16,14 @@ e = html.escape
 NAV = [("index.html", "Home"), ("tools.html", "The panel"), ("production.html", "Use the tools"), ("using-blood.html", "Using Blood"), ("model-test.html", "AI test"), ("notes.html", "Lab notes")]
 # Name, cap colour, how full the tube is, what it tests, one line about it, how to run it.
 TOOLS = [
-    ("strays", "#8e6bbf", 62, "Foreign bodies: files that shouldn't be in git", "Finds passwords, backups, build outputs, renders and huge files that ended up in git.", "strays"),
-    ("docdrift", "#e0a526", 74, "Memory: do the docs still match the repo?", "Finds docs that forgot what the repo looks like: broken links, missing folders, flags that don't exist.", "docdrift --command mytool=.\\mytool.exe"),
-    ("branchsweep", "#3f9a5f", 50, "Dead tissue: branches and worktrees to clear out", "Finds branches, worktrees and stashes that nobody needs any more, and gives you the git command to look or clean up.", "branchsweep --days 30"),
-    ("mutant", "#d8483e", 82, "Immune response: do the tests notice broken code?", "Breaks your code on purpose, in a copy, to see whether your tests notice.", 'mutant --test "python -m pytest -q"'),
-    ("exrpeek", "#4b86c9", 58, "X-ray: what is inside an EXR, and is it whole?", "Looks inside OpenEXR files without reading pixels, and spots broken and half-copied ones. Also works as an MCP server for agents.", "exrpeek --summary renders\\shot010"),
-    ("framegaps", "#8b9096", 69, "Cell count: are any frames missing?", "Counts the frames of every sequence in a folder and names the ones that never arrived.", "framegaps renders\\shot010"),
-    ("blendpeek", "#d9782d", 54, "Family history: what does a .blend file depend on?", "Looks inside Blender files without Blender, and names the textures and linked files that are missing.", "blendpeek scenes\\shot010.blend"),
-    ("blendsweep", "#2f9c95", 66, "Clean-up: which textures and backups does nobody need?", "Finds textures that no Blender file uses, and old backups. When it isn't sure, it says where to look first.", "blendsweep D:\\projects\\robot"),
+    ("strays", "#8e6bbf", 62, "What did I accidentally commit?", "Checks tracked filenames and sizes for things like .env files, renders and backups. It doesn't read the contents.", "strays"),
+    ("docdrift", "#e0a526", 74, "Do the docs still match the repo?", "Checks links, folders and documented command flags against the repo and the help output you supply.", "docdrift --command mytool=.\\mytool.exe"),
+    ("branchsweep", "#3f9a5f", 50, "What did I leave behind?", "Lists old branches, worktrees and stashes. Review the suggested commands before running them.", "branchsweep --days 30"),
+    ("mutant", "#d8483e", 82, "Would the tests catch a change?", "Makes one small change in a copy of the repo and runs your tests. If they still pass, you can see exactly what changed.", 'mutant --test "python -m pytest -q"'),
+    ("exrpeek", "#4b86c9", 58, "Is the EXR complete?", "Reads EXR headers and checks for incomplete files without decoding the pixels. You can also run it as an MCP server.", "exrpeek --summary renders\\shot010"),
+    ("framegaps", "#8b9096", 69, "Which frames are missing?", "Checks the numbers in the filenames. Give it the shot range if you want to catch frames missing at either end.", "framegaps renders\\shot010"),
+    ("blendpeek", "#d9782d", 54, "Which files does this scene need?", "Lists missing textures and linked files in a .blend without opening Blender.", "blendpeek scenes\\shot010.blend"),
+    ("blendsweep", "#2f9c95", 66, "Which textures might be unused?", "Lists old Blender backups and textures I couldn't match to a scene. Check the paths before deleting anything.", "blendsweep D:\\projects\\robot"),
 ]
 
 
@@ -64,7 +64,7 @@ def report_html(tool, about, specimen, level="h2"):
         + (f"<pre><code>{e(cmd)}</code></pre>" if cmd else "") + '</td><td data-l="Flag"><b class="high">High</b></td></tr>' for c, w, m, cmd in rows(tool, report))
     return f'''<{level}>{e(tool)}</{level}><p>{e(about)}</p>
 <table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody>{body}</tbody></table>
-<details><summary>What the program prints</summary><pre><code>{e(chr(10).join(json.dumps(r, ensure_ascii=False) for r in (report if isinstance(report, list) else [report])))}</code></pre></details>'''
+<details><summary>See the JSON</summary><pre><code>{e(chr(10).join(json.dumps(r, ensure_ascii=False) for r in (report if isinstance(report, list) else [report])))}</code></pre></details>'''
 
 
 def page(name, title, about, body, script=False):
@@ -75,7 +75,7 @@ def page(name, title, about, body, script=False):
 <link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css"></head><body>
 <header class="band"><a class="brand" href="index.html">{DROP}blood-panel</a><nav aria-label="Pages">{nav}<a href="{GITHUB}">GitHub</a></nav></header>
 {body}
-<footer class="band"><p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, an early pre-alpha language, and tested only on Windows 11. <a href="production.html#how-far-to-trust-them">How far to trust it</a>. MIT licence. No real blood was drawn.</p></footer>
+<footer class="band"><p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, an early pre-alpha language, and tested only on Windows 11. <a href="production.html#how-far-to-trust-them">How far to trust it</a>. MIT licence. <a href="https://byvfx.github.io/notes/blood-panel/">Blood in the Pipeline</a></p></footer>
 {'<script src="site.js"></script>' if script else ""}</body></html>
 '''
 
@@ -118,22 +118,22 @@ def home(specimens):
     tubes = "".join(f'<li><button type="button" aria-pressed="{str(i == 0).lower()}" data-tool="{n}">{tube(cap, fill)}<span>{LABELS.get(n, n)}</span></button></li>' for i, (n, cap, fill, *_) in enumerate(TOOLS))
     reports = "".join(f'<section id="r-{n}">{report_html(n, about, specimens[n])}</section>' for n, _, _, _, about, _ in TOOLS)
     order = "".join(f'<tr><td><a href="tools.html#{n}">{n}</a></td><td>{test}</td></tr>' for n, _, _, test, *_ in TOOLS)
-    return page("index.html", "blood-panel: blood work for your repo", "Eight small command-line tools written in Blood. Four check any git repo for clutter and gaps, four look after VFX files.", f'''
-<main><section class="band hero"><div><h1>Blood work for your repo</h1>
-<p>Eight small command-line tools that tell you what's wrong with it. Like any blood test, they stop there. The treatment is up to you.</p></div>
+    return page("index.html", "Blood Panel · Git and VFX tools", "Eight small command-line tools written in Blood. Four check any git repo for clutter and gaps, four look after VFX files.", f'''
+<main><section class="band hero"><div><h1>Blood Panel</h1>
+<p>Over the break I spent a few days playing around with <a href="https://github.com/anomalyco/blood">Blood</a>. I put together a few tools for checking renders and Blender files, and a few for Git. If you're curious, pick a tube to see what each one found.</p></div>
 <ul class="rack">{tubes}</ul></section>
-<section class="band lab"><div class="sheet"><dl><div><dt>Patient</dt><dd>A repo, a shot and some scenes, made ill on purpose</dd></div><div><dt>Normal range</dt><dd>0 findings</dd></div><div><dt>Lab</dt><dd>The real programs, run on all of them</dd></div></dl>
+<section class="band lab"><div class="sheet"><dl><div><dt>Patient</dt><dd>A sample repo, a shot and a few Blender scenes</dd></div><div><dt>Normal range</dt><dd>0 findings</dd></div><div><dt>Lab</dt><dd>Actual output from the examples below</dd></div></dl>
 <div id="reports" aria-live="polite">{reports}</div></div></section>
-<section class="band split" id="mutant-toy"><div><h2>Why break code on purpose?</h2>
-<p>All your tests pass. Great! But would they still pass if the code were wrong? <code>mutant</code> finds out by breaking one thing at a time and running your tests again.</p>
-<p>Have a go. Click a highlighted part of this function to break it, and watch the tests.</p><p id="verdict" aria-live="polite"></p></div>
+<section class="band split" id="mutant-toy"><div><h2>Would this test catch a bug?</h2>
+<p>I wanted to see what I could change without a single test failing. That's the idea behind <code>mutant</code>. It works on a temporary copy of the repo.</p>
+<p>Click a highlighted part of the function. If the tests still pass, add the missing test and try the same change again.</p><p id="verdict" aria-live="polite"></p></div>
 <div class="toy"><pre id="toy-code"></pre><ul id="toy-tests"></ul><button type="button" class="btn" id="toy-add">Add the missing test</button></div></section>
-<section class="band red split"><div><h2>Get tested</h2><p>You need 64-bit Windows and git. <a href="{GITHUB}/releases/latest">Download the zip</a>, unpack it and open PowerShell there. Prefer to build the tools yourself? The <a href="{GITHUB}#build-them-yourself">README</a> walks you through it.</p></div>
+<section class="band red split"><div><h2>Try it on a repo</h2><p>You need 64-bit Windows and git. <a href="{GITHUB}/releases/latest">Download the zip</a>, unpack it and open PowerShell there. Prefer to build the tools yourself? The <a href="{GITHUB}#build-them-yourself">README</a> walks you through it.</p></div>
 <pre><code>.\\strays.exe C:\\path\\to\\your\\repo</code></pre></section>
-<section class="band split"><div><h2>Bedside manner</h2><ul class="plain"><li><b>Look, don't touch.</b> Nothing you check gets edited or deleted. For the four repo checkers, my tests prove it by comparing every file before and after.</li>
-<li><b>Made for machines.</b> One line of JSON, and an exit code: 0 clean, 1 findings, 2 could not check.</li>
+<section class="band split"><div><h2>Before you run anything</h2><ul class="plain"><li><b>Read only.</b> Nothing you check gets edited or deleted. For the four repo checkers, my tests compare every file before and after.</li>
+<li><b>JSON output.</b> One line of JSON, and an exit code: 0 clean, 1 findings, 2 could not check.</li>
 <li><b>Works offline.</b> No tool touches the network or lets git download anything.</li>
-<li><b>Second opinion advised.</b> Blood is very young, and so are these. <a href="production.html#how-far-to-trust-them">Read how far to trust it</a> first.</li></ul></div>
+<li><b>A quick heads-up.</b> I've only tested these on Windows 11 with Blood 0.0.26. <a href="production.html#how-far-to-trust-them">Check the limitations</a> first.</li></ul></div>
 <div class="scroll"><table><caption>The full panel</caption><tbody>{order}</tbody></table></div></section></main>''', script=True)
 
 
@@ -146,15 +146,15 @@ def tools_page(specimens):
                     for n, cap, fill, _, about, _ in TOOLS)
     # Only the report in the address is shown, so the cards work without a script.
     reports = "".join(f'''<section class="report" id="{n}">{report_html(n, about, specimens[n])}
-<h3>Order this test</h3><pre><code>{e(run)}</code></pre><details><summary>All options</summary><pre><code>{e(specimens[n]["help"])}</code></pre></details><p><a href="#panel">Back to all eight</a></p></section>''' for n, _, _, _, about, run in TOOLS)
-    return page("tools.html", "The panel · blood-panel", "What each of the eight tools finds, with real output and every option.", f'''<main class="band"><h1 id="panel">The panel</h1>
-<p>I planted some trouble in a repo, a shot folder and a few Blender projects, then sent in all eight tools. Pick one to see what it really said: a script runs the programs and saves what they print.</p><ul class="cards">{cards}</ul>{reports}</main>''')
+<h3>Run it yourself</h3><pre><code>{e(run)}</code></pre><details><summary>All options</summary><pre><code>{e(specimens[n]["help"])}</code></pre></details><p><a href="#panel">Back to all eight</a></p></section>''' for n, _, _, _, about, run in TOOLS)
+    return page("tools.html", "The panel · blood-panel", "What each of the eight tools finds, with real output and every option.", f'''<main class="band"><h1 id="panel">The eight tools</h1>
+<p>I left a few files out of a render, broke some links and put together a few Blender scenes with missing dependencies. Pick a tool below for the command I used, its options and the output from that run.</p><ul class="cards">{cards}</ul>{reports}</main>''')
 
 
 def notes_text():
     ideas = (REPO / "IDEAS.md").read_text(encoding="utf-8")
     learned = re.search(r"^## What I've learned so far\n(.*?)(?=^## )", ideas, re.S | re.M)[1]
-    return f"# Lab notes\n\n{learned.strip()}\n\n## What could come next\n\nThe [project ideas](https://github.com/byvfx/blood-panel/blob/main/IDEAS.md) are in the repo.\n".replace("From `framegaps`", "## The language\n\nFrom `framegaps`").replace("From the repo checkers,", "## Testing\n\nFrom the repo checkers,").replace("From `publish_gate`", "## Proving a rule\n\nFrom `publish_gate`").replace("From `houdini_dll`", "## Inside Houdini\n\nFrom `houdini_dll`").replace("From the MCP server", "## Talking to agents\n\nFrom the MCP server").replace("From `blendpeek`", "## Reading Blender files\n\nFrom `blendpeek`").replace("From the review of", "## Git and Python surprises\n\nFrom the review of")
+    return f"# Lab notes\n\nThese are the things I kept looking up while I was working on the tools. If your tests are passing and the same code fails on Windows, start with [Testing](#testing). For the Houdini DLL, skip to [Inside Houdini](#inside-houdini).\n\n{learned.strip()}\n\n## What could come next\n\nI keep the rest of my [project ideas](https://github.com/byvfx/blood-panel/blob/main/IDEAS.md) in the repo.\n".replace("From `framegaps`", "## The language\n\nFrom `framegaps`").replace("From the repo checkers,", "## Testing\n\nFrom the repo checkers,").replace("From `publish_gate`", "## Proving a rule\n\nFrom `publish_gate`").replace("From `houdini_dll`", "## Inside Houdini\n\nFrom `houdini_dll`").replace("From the MCP server", "## Talking to agents\n\nFrom the MCP server").replace("From `blendpeek`", "## Reading Blender files\n\nFrom `blendpeek`").replace("From the review of", "## Git and Python surprises\n\nFrom the review of")
 
 
 def check_links(out):

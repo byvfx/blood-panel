@@ -1,11 +1,12 @@
-# Use the tools in earnest
+# Running Blood Panel on a project
 
-So you've tried a tool or two and want them to earn their keep. This page covers git hooks, CI and coding agents, and is
-honest about where each tool falls short.
+I'd start with a folder you know. Point `framegaps` at a shot where you already know the frame range, or run `strays` on a repo you've worked in for a while. It's a lot easier to tell if the results make sense that way.
+
+If you want to automate a check, I've included examples for [Git hooks](#in-a-git-hook), [CI](#in-ci) and [coding agents](#with-a-coding-agent).
 
 ## How far to trust them
 
-Treat them as an extra pair of eyes. Don't make them the only guard on anything you'd hate to lose.
+A clean result only covers what that tool could check. For instance, `framegaps` can tell you that frame 1012 is there. It can't tell you whether the render finished writing.
 
 - **Blood is early pre-alpha.** Its authors warn that it accepts some unsafe programs and that its cryptography isn't
   audited. These tools use no cryptography and no network, but a compiler bug could still make one crash or miss
@@ -20,8 +21,7 @@ Treat them as an extra pair of eyes. Don't make them the only guard on anything 
 
 ## Get the programs
 
-The easy way is the zip from the [latest release](https://github.com/byvfx/blood-panel/releases/latest). Would you
-rather build them from code you've read? Do it once, and pass the programs around:
+Download the zip from the [latest release](https://github.com/byvfx/blood-panel/releases/latest), or build locally from a commit you've reviewed.
 
 ```powershell
 git checkout <a commit you have looked at>
@@ -60,8 +60,7 @@ it. Anyone can skip the hook with `git commit --no-verify`, so back it up with C
 
 ## In CI
 
-Give each tool its own step. It looks fussy, but PowerShell carries on after a program fails and only the last program
-decides the step's result. Put two tools in one step and the second can hide what the first one found.
+I run each check in a separate step. In PowerShell, a successful second command can hide the first command's failure.
 
 ```yaml
 - run: strays --max-mb 10
@@ -83,8 +82,7 @@ This repo's own [workflow](../.github/workflows/check.yml) shows how to install 
 
 ## With a coding agent
 
-Agents were on my mind from the start, which is why everything prints JSON. A few lines in your `AGENTS.md` or
-`CLAUDE.md` are all it takes:
+I went with JSON so an agent could read the same results I get in PowerShell. Here's an example for `AGENTS.md` or `CLAUDE.md`.
 
 ```text
 Before you commit, run `strays` and `docdrift`. Exit code 0 is clean, 1 means findings, 2 means it could not check.
@@ -281,8 +279,7 @@ to another folder first, and delete them once you're sure.
 
 ## Move to a newer Blood
 
-New Blood releases break old code, and lately there's been one almost every day. `workspace.blood` names the version
-this repo is for. Stay on it until you have a reason to move, and then:
+Check `workspace.blood` before changing compiler versions. Blood was moving pretty quickly when I wrote these, and a newer release can break a build that worked yesterday. Here's how I'd update it.
 
 1. Read the `UPGRADE.md` of the new [release](https://github.com/anomalyco/blood/releases).
 2. Change the version in `workspace.blood`, and the version and checksum in `.github/workflows/check.yml`.
