@@ -19,7 +19,7 @@ others mostly got nowhere.
 I only counted failed compiles of the full program, not of little experiments along the way. And don't read too much
 into Sonnet's time: part of it went on waiting for a speed test it had written itself.
 
-My test expected `--min-size=99999999999999999999999` to be refused as too big, but I never said so
+My test expected a `--min-size` of 10²³ − 1 to be refused as too big, but I never said so
 in the spec. Opus and Sonnet accept it and find no files that large, which is a perfectly fair reading. I'd frozen the
 tests before the models started, so I left the score alone. Take that one input away and all four pass everything.
 
