@@ -1,0 +1,12 @@
+[
+  {"name": "qwen3-coder-fp4", "title": "Qwen3 Coder", "model": "qwen/qwen3-coder", "provider": "deepinfra/turbo", "quantization": "fp4", "context": 262144},
+  {"name": "qwen3-coder-next-fp4", "title": "Qwen3 Coder Next", "model": "qwen/qwen3-coder-next", "provider": "chutes/fp4", "quantization": "fp4", "context": 262144},
+  {"name": "qwen3-coder-next-bf16", "title": "Qwen3 Coder Next", "model": "qwen/qwen3-coder-next", "provider": "parasail/bf16", "quantization": "bf16", "context": 262144},
+  {"name": "qwen4-35b-fp8", "title": "Qwen4 35B", "model": "qwen/qwen4-35b-a3b", "provider": "akashml/fp8", "quantization": "fp8", "context": 1048576},
+  {"name": "deepseek-flash-1214-fp8", "title": "DeepSeek V4.1 Flash 1214", "model": "deepseek/deepseek-v4.1-flash-1214", "provider": "deepinfra/fp8", "quantization": "fp8", "context": 1048576},
+  {"name": "gemma4-12b-q4-local", "title": "Gemma 4 12B", "model": "gemma4:12b", "provider": "ollama", "quantization": "Q4_K_M", "context": 65536},
+  {"name": "gemma4-26b-bf16", "title": "Gemma 4 26B A4B", "model": "google/gemma-4-26b-a4b-it", "provider": "primeintellect/bf16", "quantization": "bf16", "context": 262144},
+  {"name": "gemma4-31b-fp8", "title": "Gemma 4 31B", "model": "google/gemma-4-31b-it", "provider": "parasail/fp8", "quantization": "fp8", "context": 262144},
+  {"name": "gemma4-26b-bf16-thinking", "title": "Gemma 4 26B A4B, thinking", "model": "google/gemma-4-26b-a4b-it", "provider": "primeintellect/bf16", "quantization": "bf16", "context": 262144, "thinking": true},
+  {"name": "gemma4-31b-fp8-thinking", "title": "Gemma 4 31B, thinking", "model": "google/gemma-4-31b-it", "provider": "parasail/fp8", "quantization": "fp8", "context": 262144, "thinking": true}
+]

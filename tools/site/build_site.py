@@ -180,7 +180,7 @@ def main():
         "index.html": home(specimens), "tools.html": tools_page(specimens),
         "production.html": doc_page("production.html", "docs/production.md", read("docs/production.md"), "The tools in git hooks, CI and coding agents, and what each one can't do."),
         "using-blood.html": doc_page("using-blood.html", "docs/using-blood.md", read("docs/using-blood.md"), "The traps I hit building eight small tools in Blood, what I liked, and whether I'd use it again."),
-        "model-test.html": doc_page("model-test.html", "docs/model-test.md", read("docs/model-test.md"), "Four Claude models each wrote the same program in Blood from the docs alone. How they did, and what I learned."),
+        "model-test.html": doc_page("model-test.html", "docs/model-test.md", read("docs/model-test.md"), "Claude models and open ones each wrote the same program in Blood from the docs alone. How they did, and what I learned."),
         "notes.html": doc_page("notes.html", "NOTES.md", notes_text(), "What I learned about Blood, git and Python while making the tools."),
     }
     for name, text in pages.items(): (out / name).write_text(text, encoding="utf-8", newline="\n")

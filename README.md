@@ -24,7 +24,7 @@ rack of test tubes to click on.
 - [Running Blood Panel on a project](docs/production.md): how to run them in git hooks, in CI and with coding agents, and
   where each one falls short.
 - [What I learned using Blood](docs/using-blood.md): the traps I hit, what I liked, and whether I'd use it again.
-- [Can AI models write Blood?](docs/model-test.md) I gave four of them the docs and a compiler to find out.
+- [Can AI models write Blood?](docs/model-test.md) I gave eleven of them the docs and a compiler to find out.
 
 > [!WARNING]
 > Blood is early pre-alpha, and its Windows support is experimental. I've only tested these tools on Windows 11 with

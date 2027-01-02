@@ -8,3 +8,5 @@ target/
 dist/
 _site/
 __pycache__/
+# A finished answer to the AI model test. Out of this public repo, so that it doesn't give the answer away.
+tools/model_test/reference/
