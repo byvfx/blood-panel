@@ -8,5 +8,6 @@
   {"name": "gemma4-26b-bf16", "title": "Gemma 4 26B A4B", "model": "google/gemma-4-26b-a4b-it", "provider": "primeintellect/bf16", "quantization": "bf16", "context": 262144},
   {"name": "gemma4-31b-fp8", "title": "Gemma 4 31B", "model": "google/gemma-4-31b-it", "provider": "parasail/fp8", "quantization": "fp8", "context": 262144},
   {"name": "gemma4-26b-bf16-thinking", "title": "Gemma 4 26B A4B, thinking", "model": "google/gemma-4-26b-a4b-it", "provider": "primeintellect/bf16", "quantization": "bf16", "context": 262144, "thinking": true},
-  {"name": "gemma4-31b-fp8-thinking", "title": "Gemma 4 31B, thinking", "model": "google/gemma-4-31b-it", "provider": "parasail/fp8", "quantization": "fp8", "context": 262144, "thinking": true}
+  {"name": "gemma4-31b-fp8-thinking", "title": "Gemma 4 31B, thinking", "model": "google/gemma-4-31b-it", "provider": "parasail/fp8", "quantization": "fp8", "context": 262144, "thinking": true},
+  {"name": "gemma4-12b-q4-local-help", "title": "Gemma 4 12B, with help", "model": "gemma4:12b", "provider": "ollama", "quantization": "Q4_K_M", "context": 65536, "help": true}
 ]

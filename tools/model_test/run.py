@@ -13,7 +13,7 @@ The models don't get a shell. They can only use the tools below, inside their ow
 with a time limit, a memory limit and an environment without the key. That is not a sandbox: such a program could still
 do whatever you can do.
 """
-import argparse, concurrent.futures, ctypes, ctypes.wintypes as wt, json, os, pathlib, re, shutil, subprocess, sys
+import argparse, concurrent.futures, ctypes, ctypes.wintypes as wt, json, os, pathlib, posixpath, re, shutil, subprocess, sys
 import tempfile, threading, time, urllib.error, urllib.request, winreg
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -27,6 +27,12 @@ KEEP = ("SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "TEMP", "TM
 # Blood crashed when several copies started at the same moment, so the models take turns with the compiler.
 COMPILER = threading.Lock()
 PRINT = threading.Lock()
+# Only for an entry with "help" in models.json. It makes the test easier, so its score belongs in another table.
+HELP = """
+Some advice, because others got stuck here. Blood looks a little like Rust, but it isn't: don't write Rust from memory, and
+look up what you need with `blood guide` and `blood show`. Start with a tiny program that builds, add one small thing at a
+time, and build after every change. When the compiler refuses something, read its message and fix that before you go on."""
+SAME_FILE = "written, but this is exactly what the file held before. Build it now, and fix the first thing the compiler refuses."
 
 
 def say(name, text):
@@ -133,8 +139,8 @@ def walk(top):
 class Bench:
     """One model's folder, and the only ways it can touch the computer."""
 
-    def __init__(self, work):
-        self.work, self.waited, self.compiles = work.resolve(), 0.0, []
+    def __init__(self, work, help=False):
+        self.work, self.waited, self.compiles, self.help = work.resolve(), 0.0, [], help
         home = pathlib.Path(os.environ["USERPROFILE"])
         self.hide = [(self.work, "C:/work"), (BLOOD, "BLOOD"), (home, "~")]
 
@@ -203,7 +209,8 @@ class Bench:
 
     def do_write_file(self, path, content):
         p = self.path(path, write=True); p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(str(content).encode("utf-8", "replace")); return "written"
+        new = str(content).encode("utf-8", "replace"); same = self.help and p.is_file() and p.read_bytes() == new
+        p.write_bytes(new); return SAME_FILE if same else "written"
 
     def do_edit_file(self, path, old, new):
         p = self.path(path, write=True); s = p.read_text("utf-8"); n = s.count(old) if old else 0
@@ -275,8 +282,8 @@ def ask(url, key, body):
     raise RuntimeError(f"OpenRouter: {code} {why[:600]}")
 
 
-def ask_ollama(entry, messages):
-    """The same for a model on this computer. Ollama's own API, because the other one can't set the context size."""
+def ask_ollama(entry, messages, url="http://127.0.0.1:11434"):
+    """The same for a model in Ollama, on this computer or another one. Ollama's own API, because the other one can't set the context size."""
     def theirs(m):
         m = {k: v for k, v in m.items() if k != "tool_call_id"}
         if "tool_calls" in m:
@@ -285,7 +292,7 @@ def ask_ollama(entry, messages):
         return m
     body = {"model": entry["model"], "messages": [theirs(m) for m in messages], "tools": TOOLS, "stream": False,
             "options": {"num_ctx": entry["context"], "num_predict": 16_000}}
-    r = urllib.request.Request("http://127.0.0.1:11434/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
+    r = urllib.request.Request(url + "/api/chat", json.dumps(body).encode(), {"Content-Type": "application/json"})
     with urllib.request.urlopen(r, timeout=900) as f: a = json.load(f)
     m = {"role": "assistant", "content": a["message"].get("content") or "", "thinking": a["message"].get("thinking")}
     calls = a["message"].get("tool_calls") or []
@@ -296,14 +303,27 @@ def ask_ollama(entry, messages):
 
 
 def shrink(messages, tokens, room):
-    """Drops the oldest tool results once the conversation fills most of the room. Returns how many."""
+    """Once the conversation fills most of the room, clears the oldest of what the model can do without: tool results, its
+    own thinking, and copies of files it has written again since. Returns how many."""
     if tokens < room * 0.7: return 0
-    spare, dropped = (tokens - room * 0.4) * 3.5, 0
+    spare, dropped, newest = (tokens - room * 0.4) * 3.5, 0, {}
+    def written(m):
+        for c in m.get("tool_calls") or []:
+            if c["function"]["name"] == "write_file":
+                a = json.loads(c["function"]["arguments"] or "{}")
+                yield c, a, posixpath.normpath(str(a.get("path")).replace("\\", "/").removeprefix("C:/work/")).lower()
+    for m in messages:
+        for c, _, path in written(m): newest[path] = c
     for m in messages[2:-8]:
         if spare <= 0: break
         if m["role"] == "tool" and len(m["content"]) > 300:
             spare -= len(m["content"]); dropped += 1
             m["content"] = "[This old result was removed to save room. Run the tool again if you need it.]"
+        if len(m.get("thinking") or "") > 300: spare -= len(m.pop("thinking")); dropped += 1
+        for c, a, path in written(m):
+            if newest[path] is not c and len(str(a.get("content"))) > 300:
+                spare -= len(str(a["content"])); dropped += 1
+                c["function"]["arguments"] = json.dumps({**a, "content": "[An old version, removed to save room. You wrote this file again later.]"})
     return dropped
 
 
@@ -311,9 +331,9 @@ def bake(entry, folder, options, key):
     """Lets one model work until it says it is done or hits a limit. Everything is kept in log.jsonl."""
     name, work = entry["name"], folder / "work"
     work.mkdir(parents=True); shutil.copy(HERE / "SPEC.md", work)
-    bench, log = Bench(work), open(folder / "log.jsonl", "w", encoding="utf-8")
+    bench, log = Bench(work, entry.get("help", False)), open(folder / "log.jsonl", "w", encoding="utf-8")
     messages = [{"role": "system", "content": "You are a careful programmer. Work with the tools until the task is done."},
-                {"role": "user", "content": (HERE / "PROMPT.md").read_text("utf-8")}]
+                {"role": "user", "content": (HERE / "PROMPT.md").read_text("utf-8") + (HELP if entry.get("help") else "")}]
     for m in messages: log.write(json.dumps(m) + "\n")
     r = {**entry, "turns": 0, "calls": 0, "bad_calls": 0, "nudges": 0, "dropped": 0, "usd": 0.0, "tokens_in": 0,
          "tokens_out": 0, "served_by": [], "end": None}
@@ -322,7 +342,7 @@ def bake(entry, folder, options, key):
         while r["end"] is None:
             # Some models only think before they answer when they are asked to.
             think = {"reasoning": {"enabled": True}} if entry.get("thinking") else {}
-            answer = ask_ollama(entry, messages) if entry["provider"] == "ollama" else ask(options.url, key, {"model": entry["model"], "messages": messages, "tools": TOOLS, "max_tokens": 32_000, **think,
+            answer = ask_ollama(entry, messages, options.ollama) if entry["provider"] == "ollama" else ask(options.url, key, {"model": entry["model"], "messages": messages, "tools": TOOLS, "max_tokens": 32_000, **think,
                 "provider": {"only": [entry["provider"]], "allow_fallbacks": False, "require_parameters": True}})
             choice, usage = answer["choices"][0], answer.get("usage") or {}
             r["turns"] += 1; r["usd"] += usage.get("cost") or 0
@@ -349,7 +369,8 @@ def bake(entry, folder, options, key):
             if not message.get("tool_calls"):
                 # Some models announce the next step and stop, or get cut off. They get two reminders.
                 cut = choice.get("finish_reason") == "length"
-                if r["nudges"] == 2 or (not cut and (work / "twins.exe").is_file()): r["end"] = "cut off, out of room" if cut else "done"
+                full = usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0) >= entry["context"] - 100
+                if r["nudges"] == 2 or (not cut and (work / "twins.exe").is_file()): r["end"] = "done" if not cut else "cut off, out of room" if full else "cut off, answer too long"
                 else:
                     r["nudges"] += 1
                     messages.append({"role": "user", "content": "Your answer was cut off. Please go on, in smaller steps." if cut else
@@ -413,6 +434,7 @@ def main():
     p.add_argument("--max-usd", type=float, default=1.5, help="per run")
     p.add_argument("--max-minutes", type=float, default=45, help="per run")
     p.add_argument("--max-turns", type=int, default=200, help="per run")
+    p.add_argument("--ollama", default="http://127.0.0.1:11434", metavar="URL", help="where Ollama runs")
     p.add_argument("--url", default="https://openrouter.ai/api/v1", help=argparse.SUPPRESS)
     o = p.parse_args()
     out = (o.out or pathlib.Path(r"C:\Temp\blood-model-test") / time.strftime("%Y%m%d-%H%M%S")).resolve()

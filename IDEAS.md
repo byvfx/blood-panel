@@ -51,12 +51,14 @@ Read PNG, JPEG or TIFF frames, resize them and write one labelled sheet.
 - **Tests Blood on:** the `image` package and running work in parallel.
 
 ### 16. Gemma and Blood: why does it get stuck? (S)
-In the [AI model test](docs/model-test.md#open-models), Gemma 4 never passed more than 6 of 37 tests in five runs: the
-12B on my laptop, and the 26B and 31B with thinking off and on. Qwen4 35B passed everything with about as many active
-parameters as the 26B, so size alone doesn't explain it.
-- **Try:** several runs of each, because one says little. A warning up front that Blood isn't Rust, since that's what the
-  12B wrote. A reminder to compile when it saves the same file again. A higher limit than 32,000 tokens for one answer.
-  And the 12B at a higher precision than Q4, if it fits on the GPU.
+In the [AI model test](docs/model-test.md#open-models), Gemma 4 never passed more than 6 of 37 tests in eight runs:
+the 12B on my own computers, and the 26B and 31B with thinking off and on. Qwen4 35B passed everything with about as
+many active parameters as the 26B, so size alone doesn't explain it.
+- **Tried:** telling the 12B that Blood isn't Rust, and to build after every change. It didn't help in the one run I did.
+  Clearing old copies of its file out of the conversation did keep its context from filling up, but then it got stuck
+  repeating itself.
+- **Next:** stop an answer when it repeats the same line, and say so to the model. A penalty for repeating. The 12B at a
+  higher precision than Q4. And several runs of each, because one says little.
 - **Done when:** one of them passes, or I know what stops them.
 
 ## Blender

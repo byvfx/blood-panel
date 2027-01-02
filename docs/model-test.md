@@ -39,12 +39,14 @@ On January 1, 2027 I gave the same spec and the same hidden tests to open models
 | Qwen3 Coder | FP4 | 2 of 37 | 33 of 40 | 13 min 22 s | $0.96 |
 | Qwen3 Coder Next | FP4 | doesn't build | 23 of 27 | 19 min 6 s | $0.62 |
 | Gemma 4 12B, on my laptop | Q4_K_M | doesn't build | 0 of 1 | 13 min 12 s | free |
+| Gemma 4 12B, second run | Q4_K_M | doesn't build | 38 of 38 | 21 min 27 s | free |
+| Gemma 4 12B, third run, faster GPU | Q4_K_M | doesn't build | 54 of 55 | 17 min 31 s | free |
 | Gemma 4 26B A4B | BF16 | doesn't build | never compiled | 6 min 35 s | $0.11 |
 | Gemma 4 31B, thinking on | FP8 | doesn't build | 37 of 38 | 22 min 28 s | $0.71 |
 | Gemma 4 26B A4B, thinking on | BF16 | doesn't build | 53 of 59 | 16 min 19 s | $0.16 |
 
 **Don't compare this table with the first one too closely.** These models had no shell, only a few tools for files and
-the compiler. They had to stop after 200 turns or 45 minutes, which ended five of the ten runs. And "failed compiler
+the compiler. They had to stop after 200 turns or 45 minutes, which ended five of the twelve runs. And "failed compiler
 runs" counts every little experiment here.
 
 - **Qwen4 got a second try.** In its first run, a bug in my test's delete tool damaged its folder and hid compiler errors
@@ -57,6 +59,13 @@ runs" counts every little experiment here.
 - **The winners leaned on the compiler.** Most of Qwen4's compiler runs failed, and it kept going until they didn't.
 - **Some got stuck in a loop.** Gemma 4 12B saved the same broken file 29 times, and Gemma 4 26B sent the very same one
   187 times. Neither stopped to compile it.
+- **The 12B did better the second time, but ran out of room.** It compiled 38 times and got past the syntax to the last
+  few errors I could see. Then its 65,000 tokens of context were full, mostly with old copies of its own file, which my
+  test didn't clear away. I also tried it with a warning that Blood isn't Rust and advice to build after every change.
+  That run filled up too, still writing Rust's `let mut`.
+- **More room didn't save it.** For the third run I made the test clear out those old copies. It never filled its context
+  again, and it got one tiny test program through the compiler's checks. But it kept going round in circles in its
+  thinking, and one line came back 924 times in a single answer. It ended with six errors the compiler could still see.
 - **Don't believe the report.** Gemma 4 31B listed everything it had tested, in both runs. It had never run its program
   in either. The first one finds no duplicates at all, and the second one gives up on any folder with files in it. Qwen3 Coder handed in a stub, but at least it said so.
 - **BF16 against FP4 proves nothing yet.** It's one run each, on two different hosts.
