@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Can AI models write Blood? · blood-panel</title><meta name="description" content="Claude models and open ones each wrote the same program in Blood from the docs alone. How they did, and what I learned.">
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css"></head><body>
+<header class="band"><a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 6 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7 7-13Z"/></svg>blood-panel</a><nav aria-label="Pages"><a href="index.html">Home</a><a href="tools.html">The panel</a><a href="production.html">Use the tools</a><a href="using-blood.html">Using Blood</a><a href="model-test.html" aria-current=page>AI test</a><a href="notes.html">Lab notes</a><a href="https://github.com/byvfx/blood-panel">GitHub</a></nav></header>
+<div class="band doc"><nav class="toc" aria-label="On this page"><a href="#results">Results</a><a href="#open-models">Open models</a><a href="#see-the-tests">See the tests</a><a href="#what-they-built">What they built</a><a href="#the-rules">The rules</a><a href="#what-i-learned">What I learned</a><a href="#what-id-do-again">What I'd do again</a></nav><main><h1 id="can-ai-models-write-blood">Can AI models write Blood?</h1>
+<p>I was curious how far a coding model could get with Blood if I just gave it the docs and the compiler. I asked four Claude models to write the same little utility for finding duplicate files. All four got it working.</p>
+<p>Two passed all 37 hidden tests. The other two missed the same one, and after looking at it again, I think I should have written a clearer spec.</p>
+<p>Then I tried <a href="#open-models">cheaper, open models</a>. Two of those passed all 37 as well, for less than 20 cents each. The
+others mostly got nowhere.</p>
+<h2 id="results">Results</h2>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Hidden tests passed</th>
+<th>Failed compiles</th>
+<th>Time</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Fable 5.2</td>
+<td>37 of 37</td>
+<td>1</td>
+<td>6 min 47 s</td>
+</tr>
+<tr>
+<td>Haiku 5.5</td>
+<td>37 of 37</td>
+<td>3</td>
+<td>7 min 38 s</td>
+</tr>
+<tr>
+<td>Opus 5.6</td>
+<td>36 of 37</td>
+<td>1</td>
+<td>7 min 43 s</td>
+</tr>
+<tr>
+<td>Sonnet 5.6</td>
+<td>36 of 37</td>
+<td>1</td>
+<td>17 min 42 s</td>
+</tr>
+</tbody>
+</table></div>
+<p>I only counted failed compiles of the full program, not of little experiments along the way. And don't read too much
+into Sonnet's time: part of it went on waiting for a speed test it had written itself.</p>
+<p>My test expected a <code>--min-size</code> of 10²³ − 1 to be refused as too big, but I never said so
+in the spec. Opus and Sonnet accept it and find no files that large, which is a perfectly fair reading. I'd frozen the
+tests before the models started, so I left the score alone. Take that one input away and all four pass everything.</p>
+<p>I only ran this once per model. I wouldn't use these numbers to pick one over another.</p>
+<h2 id="open-models">Open models</h2>
+<p>On January 1, 2027 I gave the same spec and the same hidden tests to open models on
+<a href="https://openrouter.ai">OpenRouter</a>, and to the Gemma 4 12B that I run on my own laptop.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Quantization</th>
+<th>Hidden tests passed</th>
+<th>Failed compiler runs</th>
+<th>Time</th>
+<th>Cost</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>DeepSeek V4.1 Flash 1214</td>
+<td>FP8</td>
+<td>37 of 37</td>
+<td>25 of 52</td>
+<td>23 min 17 s</td>
+<td>$0.16</td>
+</tr>
+<tr>
+<td>Qwen4 35B A3B, second run</td>
+<td>FP8</td>
+<td>37 of 37</td>
+<td>36 of 49</td>
+<td>24 min 21 s</td>
+<td>$0.12</td>
+</tr>
+<tr>
+<td>Qwen3 Coder Next</td>
+<td>BF16</td>
+<td>27 of 37</td>
+<td>38 of 47</td>
+<td>9 min 42 s</td>
+<td>$0.84</td>
+</tr>
+<tr>
+<td>Gemma 4 31B</td>
+<td>FP8</td>
+<td>6 of 37</td>
+<td>31 of 36</td>
+<td>9 min 20 s</td>
+<td>$0.14</td>
+</tr>
+<tr>
+<td>Qwen3 Coder</td>
+<td>FP4</td>
+<td>2 of 37</td>
+<td>33 of 40</td>
+<td>13 min 22 s</td>
+<td>$0.96</td>
+</tr>
+<tr>
+<td>Qwen3 Coder Next</td>
+<td>FP4</td>
+<td>doesn't build</td>
+<td>23 of 27</td>
+<td>19 min 6 s</td>
+<td>$0.62</td>
+</tr>
+<tr>
+<td>Gemma 4 12B, on my laptop</td>
+<td>Q4_K_M</td>
+<td>doesn't build</td>
+<td>0 of 1</td>
+<td>13 min 12 s</td>
+<td>free</td>
+</tr>
+<tr>
+<td>Gemma 4 12B, second run</td>
+<td>Q4_K_M</td>
+<td>doesn't build</td>
+<td>38 of 38</td>
+<td>21 min 27 s</td>
+<td>free</td>
+</tr>
+<tr>
+<td>Gemma 4 12B, third run, faster GPU</td>
+<td>Q4_K_M</td>
+<td>doesn't build</td>
+<td>54 of 55</td>
+<td>17 min 31 s</td>
+<td>free</td>
+</tr>
+<tr>
+<td>Gemma 4 26B A4B</td>
+<td>BF16</td>
+<td>doesn't build</td>
+<td>never compiled</td>
+<td>6 min 35 s</td>
+<td>$0.11</td>
+</tr>
+<tr>
+<td>Gemma 4 31B, thinking on</td>
+<td>FP8</td>
+<td>doesn't build</td>
+<td>37 of 38</td>
+<td>22 min 28 s</td>
+<td>$0.71</td>
+</tr>
+<tr>
+<td>Gemma 4 26B A4B, thinking on</td>
+<td>BF16</td>
+<td>doesn't build</td>
+<td>53 of 59</td>
+<td>16 min 19 s</td>
+<td>$0.16</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Don't compare this table with the first one too closely.</strong> These models had no shell, only a few tools for files and
+the compiler. They had to stop after 200 turns or 45 minutes, which ended five of the twelve runs. And "failed compiler
+runs" counts every little experiment here.</p>
+<ul>
+<li><strong>Qwen4 got a second try.</strong> In its first run, a bug in my test's delete tool damaged its folder and hid compiler errors
+  from it, and the result didn't build. I fixed the tool and ran it again.</li>
+<li><strong>Thinking alone isn't enough.</strong> Both perfect scores came from models that think before they answer. The two larger
+  Gemmas ran without it at first, which is OpenRouter's default, so I ran them again with it on. They used the compiler
+  far more, but still didn't get there. The 31B's program only builds under another name than I asked for, and even then
+  it passes 8 of 37. The 26B shrank its program to one that prints "hello", and then ran into my limit of 32,000 tokens
+  for one answer.</li>
+<li><strong>The winners leaned on the compiler.</strong> Most of Qwen4's compiler runs failed, and it kept going until they didn't.</li>
+<li><strong>Some got stuck in a loop.</strong> Gemma 4 12B saved the same broken file 29 times, and Gemma 4 26B sent the very same one
+  187 times. Neither stopped to compile it.</li>
+<li><strong>The 12B did better the second time, but ran out of room.</strong> It compiled 38 times and got past the syntax to the last
+  few errors I could see. Then its 65,000 tokens of context were full, mostly with old copies of its own file, which my
+  test didn't clear away. I also tried it with a warning that Blood isn't Rust and advice to build after every change.
+  That run filled up too, still writing Rust's <code>let mut</code>.</li>
+<li><strong>More room didn't save it.</strong> For the third run I made the test clear out those old copies. It never filled its context
+  again, and it got one tiny test program through the compiler's checks. But it kept going round in circles in its
+  thinking, and one line came back 924 times in a single answer. It ended with six errors the compiler could still see.</li>
+<li><strong>Don't believe the report.</strong> Gemma 4 31B listed everything it had tested, in both runs. It had never run its program
+  in either. The first one finds no duplicates at all, and the second one gives up on any folder with files in it. Qwen3 Coder handed in a stub, but at least it said so.</li>
+<li><strong>BF16 against FP4 proves nothing yet.</strong> It's one run each, on two different hosts.</li>
+</ul>
+<p>I'm not done with Gemma. What I'd try next is in my <a href="notes.html">list of ideas</a>.</p>
+<h2 id="see-the-tests">See the tests</h2>
+<p>Everything is in <code>tools/model_test</code>: the <a href="https://github.com/byvfx/blood-panel/blob/main/tools/model_test/SPEC.md">spec</a>, the
+<a href="https://github.com/byvfx/blood-panel/blob/main/tools/model_test/hidden.py">37 hidden tests</a>, the <a href="https://github.com/byvfx/blood-panel/blob/main/tools/model_test/PROMPT.md">instructions</a> for the open models
+and the <a href="https://github.com/byvfx/blood-panel/blob/main/tools/model_test/run.py">script</a> that runs it all. The tests are the ones I froze before the first model
+started, and <a href="https://github.com/byvfx/blood-panel/blob/main/tools/model_test/frozen.txt">frozen.txt</a> has the checksums.</p>
+<p>They were hidden from every model in these tables. Now that they're public, a newer model may have seen them, so I'd
+write new ones before I trust a new score.</p>
+<h2 id="what-they-built">What they built</h2>
+<p><code>twins</code> finds files with the same content and prints them as JSON. The interesting cases were folders that overlap, links that loop, locked files, paths over 260 characters, and huge files with
+little memory to read them in.</p>
+<h2 id="the-rules">The rules</h2>
+<p>These are for the Claude models. What was different for the open ones is <a href="#open-models">above</a>.</p>
+<ul>
+<li>Every model got the same instructions, the same spec and an empty folder.</li>
+<li>They could use <code>blood guide</code>, the installed standard library and the compiler. The web, this repo and my notes were
+  off limits. I had the logs checked afterwards, and there was no sign that a model had used them.</li>
+<li>They knew hidden tests were coming, but not what was in them.</li>
+<li>I had Claude write a reference version first and get it through all 37 tests, so I wasn't asking for the impossible.
+  Then it was broken in nine ways to see if the tests would notice. They caught all nine.</li>
+</ul>
+<h2 id="what-i-learned">What I learned</h2>
+<ul>
+<li><strong>Nobody's first full draft compiled.</strong> Fable, Opus and Sonnet needed one round of fixes, and Haiku needed three. The
+  compiler's messages were enough to get there. The reference version needed a fix too.</li>
+<li><strong>Passing the tests isn't the whole story.</strong> Windows allows file names with broken Unicode, and <code>std.sys.Fs.list</code>
+  leaves them out without an error. All four models noticed. Opus and Sonnet called Windows directly to get them, while
+  Haiku and Fable said in their reports that such files are missed. The reference version misses them too, and it
+  never crossed my mind to test for it.</li>
+</ul>
+<h2 id="what-id-do-again">What I'd do again</h2>
+<ul>
+<li>Have the agent read <code>blood guide</code>, <code>blood guide language</code> and <code>blood guide traps</code> before it writes anything.</li>
+<li>Let it run <code>blood check</code> itself. None of the first drafts compiled, so it needs the compiler's messages.</li>
+<li>Write the edge cases into the spec, including the size limit I forgot, and keep some tests to myself.</li>
+</ul>
+<p>The traps I hit myself are in <a href="using-blood.html">What I learned using Blood</a>.</p></main></div>
+<footer class="band"><p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, an early pre-alpha language, and tested only on Windows 11. <a href="production.html#how-far-to-trust-them">How far to trust it</a>. MIT licence. <a href="https://byvfx.github.io/notes/blood-panel/">Blood in the Pipeline</a></p></footer>
+</body></html>

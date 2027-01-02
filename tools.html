@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The panel · blood-panel</title><meta name="description" content="What each of the eight tools finds, with real output and every option.">
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css"></head><body>
+<header class="band"><a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 6 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7 7-13Z"/></svg>blood-panel</a><nav aria-label="Pages"><a href="index.html">Home</a><a href="tools.html" aria-current=page>The panel</a><a href="production.html">Use the tools</a><a href="using-blood.html">Using Blood</a><a href="model-test.html">AI test</a><a href="notes.html">Lab notes</a><a href="https://github.com/byvfx/blood-panel">GitHub</a></nav></header>
+<main class="band"><h1 id="panel">The eight tools</h1>
+<p>I left a few files out of a render, broke some links and put together a few Blender scenes with missing dependencies. Pick a tool below for the command I used, its options and the output from that run.</p><ul class="cards"><li><a class="card" href="#strays"><svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 118q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="118" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="#8e6bbf"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg><span><strong>strays</strong><span>Checks tracked filenames and sizes for things like .env files, renders and backups. It doesn&#x27;t read the contents.</span><b class="high">4 findings</b></span></a></li><li><a class="card" href="#docdrift"><svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 104q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="104" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="#e0a526"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg><span><strong>docdrift</strong><span>Checks links, folders and documented command flags against the repo and each command&#x27;s own help.</span><b class="high">3 findings</b></span></a></li><li><a class="card" href="#branchsweep"><svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 134q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="134" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="#3f9a5f"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg><span><strong>branchsweep</strong><span>Lists old branches, worktrees and stashes. Review the suggested commands before running them.</span><b class="high">4 findings</b></span></a></li><li><a class="card" href="#mutant"><svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 94q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="94" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="#d8483e"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg><span><strong>mutant</strong><span>Makes one small change in a copy of the repo and runs your tests. If they still pass, you can see exactly what changed.</span><b class="high">1 finding</b></span></a></li><li><a class="card" href="#exrpeek"><svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 124q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="124" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="#4b86c9"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg><span><strong>exrpeek</strong><span>Reads EXR headers and checks for incomplete files without decoding the pixels. You can also run it as an MCP server.</span><b class="high">2 findings</b></span></a></li><li><a class="card" href="#framegaps"><svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 110q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="110" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="#8b9096"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg><span><strong>framegaps</strong><span>Checks the numbers in the filenames. Give it the shot range if you want to catch frames missing at either end.</span><b class="high">1 finding</b></span></a></li><li><a class="card" href="#blendpeek"><svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 128q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="128" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="#d9782d"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg><span><strong>blendpeek</strong><span>Lists missing textures and linked files in a .blend without opening Blender.</span><b class="high">3 findings</b></span></a></li><li><a class="card" href="#blendsweep"><svg viewBox="0 0 64 214" aria-hidden="true">
+<rect x="13" y="38" width="38" height="168" rx="19" class="glass"/><rect x="13" y="38" width="38" height="30" class="glass"/>
+<path d="M16 114q16 5 32 0V187a16 16 0 0 1-32 0Z" class="blood"/><ellipse cx="32" cy="114" rx="16" ry="3" class="surface"/>
+<path d="M20 46v138" class="shine"/>
+<rect x="8" y="6" width="48" height="38" rx="5" fill="#2f9c95"/><path d="M16 10v30M24 10v30M32 10v30M40 10v30M48 10v30" class="ridge"/><rect x="8" y="6" width="48" height="8" rx="4" class="captop"/></svg><span><strong>blendsweep</strong><span>Lists old Blender backups and textures I couldn&#x27;t match to a scene. Check the paths before deleting anything.</span><b class="high">4 findings</b></span></a></li></ul><section class="report" id="strays"><h2>strays</h2><p>Checks tracked filenames and sizes for things like .env files, renders and backups. It doesn&#x27;t read the contents.</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody><tr><td data-l="Result"><code>secret_<wbr>name</code></td><td data-l="Where">.env</td><td data-l="Remark">The name suggests a password, key or token. Check what is inside.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>render_<wbr>data</code></td><td data-l="Where">assets/plate.1001.exr</td><td data-l="Remark">This looks like a render or a simulation cache.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>ignored_<wbr>but_<wbr>tracked</code></td><td data-l="Where">debug.log</td><td data-l="Remark">.gitignore says to leave this out, but git still tracks it.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>backup_<wbr>file</code></td><td data-l="Where">src/price.py.bak</td><td data-l="Remark">This looks like a backup or temporary copy.</td><td data-l="Flag"><b class="high">High</b></td></tr></tbody></table>
+<details><summary>See the JSON</summary><pre><code>{&quot;schema&quot;: &quot;strays/1&quot;, &quot;repo&quot;: &quot;C:/work/demo&quot;, &quot;clean&quot;: false, &quot;checked&quot;: 8, &quot;size_unknown&quot;: 0, &quot;findings&quot;: [{&quot;code&quot;: &quot;secret_name&quot;, &quot;path&quot;: &quot;.env&quot;, &quot;message&quot;: &quot;The name suggests a password, key or token. Check what is inside.&quot;}, {&quot;code&quot;: &quot;render_data&quot;, &quot;path&quot;: &quot;assets/plate.1001.exr&quot;, &quot;message&quot;: &quot;This looks like a render or a simulation cache.&quot;}, {&quot;code&quot;: &quot;ignored_but_tracked&quot;, &quot;path&quot;: &quot;debug.log&quot;, &quot;message&quot;: &quot;.gitignore says to leave this out, but git still tracks it.&quot;}, {&quot;code&quot;: &quot;backup_file&quot;, &quot;path&quot;: &quot;src/price.py.bak&quot;, &quot;message&quot;: &quot;This looks like a backup or temporary copy.&quot;}]}</code></pre></details>
+<h3>Run it yourself</h3><pre><code>strays</code></pre><details><summary>All options</summary><pre><code>Finds files that shouldn&#x27;t be in git.
+
+Usage: strays [OPTIONS] [REPO]
+
+Arguments:
+  [REPO]  Repo to check (default: the current folder)
+
+Options:
+      --allow &lt;PATTERN&gt;  Leave out files matching this pattern (repeatable); * is any text, and a
+                         pattern without / is a file name
+      --max-mb &lt;N&gt;       Report files over this many megabytes (default 5)
+  -h, --help             Print help
+  -V, --version          Print version
+
+Looks at the files git tracks, staged ones included, and reports build outputs, backups,
+system files, renders, names that look like secrets, ignored files and very large files.
+It never changes the repo. In a subfolder it still checks the whole repo.
+
+Exit codes: 0 clean, 1 findings, 2 could not check.
+
+Examples:
+  strays
+  strays --allow &quot;tests/*.exr&quot; --max-mb 20 C:\work\game
+</code></pre></details><p><a href="#panel">Back to all eight</a></p></section><section class="report" id="docdrift"><h2>docdrift</h2><p>Checks links, folders and documented command flags against the repo and each command&#x27;s own help.</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody><tr><td data-l="Result"><code>broken_<wbr>link</code></td><td data-l="Where">README.md:4</td><td data-l="Remark">The link docs/setup.md leads to docs/setup.md, which git doesn&#x27;t track.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>unknown_<wbr>flag</code></td><td data-l="Where">README.md:6</td><td data-l="Remark">The help of strays doesn&#x27;t mention --fix.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>unmentioned_<wbr>folder</code></td><td data-l="Where">README.md</td><td data-l="Remark">The README lists 2 of the 3 top folders, but not assets.</td><td data-l="Flag"><b class="high">High</b></td></tr></tbody></table>
+<details><summary>See the JSON</summary><pre><code>{&quot;schema&quot;: &quot;docdrift/1&quot;, &quot;repo&quot;: &quot;C:/work/demo&quot;, &quot;clean&quot;: false, &quot;checked&quot;: 1, &quot;findings&quot;: [{&quot;code&quot;: &quot;broken_link&quot;, &quot;path&quot;: &quot;README.md&quot;, &quot;line&quot;: 4, &quot;message&quot;: &quot;The link docs/setup.md leads to docs/setup.md, which git doesn&#x27;t track.&quot;}, {&quot;code&quot;: &quot;unknown_flag&quot;, &quot;path&quot;: &quot;README.md&quot;, &quot;line&quot;: 6, &quot;message&quot;: &quot;The help of strays doesn&#x27;t mention --fix.&quot;}, {&quot;code&quot;: &quot;unmentioned_folder&quot;, &quot;path&quot;: &quot;README.md&quot;, &quot;message&quot;: &quot;The README lists 2 of the 3 top folders, but not assets.&quot;}]}</code></pre></details>
+<h3>Run it yourself</h3><pre><code>docdrift --command mytool=.\mytool.exe</code></pre><details><summary>All options</summary><pre><code>Finds docs that no longer match the repo.
+
+Usage: docdrift [OPTIONS] [REPO]
+
+Arguments:
+  [REPO]  Repo to check (default: the current folder)
+
+Options:
+      --skip &lt;PATTERN&gt;          Leave out docs matching this pattern (repeatable); * is any text,
+                                and a pattern without / is a file name
+      --command &lt;NAME=PROGRAM&gt;  Check this command&#x27;s flags against its help (repeatable)
+  -h, --help                    Print help
+  -V, --version                 Print version
+
+Checks the Markdown files git tracks:
+  broken_link          a link to a file or folder that git doesn&#x27;t track
+  unmentioned_folder   a top folder missing from a README that names most of them
+  unknown_flag         a command with a flag that its own help doesn&#x27;t mention
+
+Flags are checked only for commands you name with --command, because docdrift has to run them.
+--command NAME=PROGRAM runs PROGRAM --help. With arguments, PROGRAM is run exactly as given.
+
+It never changes the repo. In a subfolder it still checks the whole repo.
+
+Exit codes: 0 clean, 1 findings, 2 could not check.
+
+Examples:
+  docdrift
+  docdrift --skip &quot;docs/archive/*&quot; --command exrpeek=./exrpeek.exe
+  docdrift --command &quot;blood test=blood test -h&quot; C:\work\app
+</code></pre></details><p><a href="#panel">Back to all eight</a></p></section><section class="report" id="branchsweep"><h2>branchsweep</h2><p>Lists old branches, worktrees and stashes. Review the suggested commands before running them.</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody><tr><td data-l="Result"><code>merged_<wbr>worktree</code></td><td data-l="Where">C:/work/demo-logo</td><td data-l="Remark">Its branch new-logo is fully in main. Removing the folder would also delete files that git ignores: .env.local. Move what you need first.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>merged_<wbr>branch</code></td><td data-l="Where">login-page</td><td data-l="Remark">Every commit is in main.<pre><code>git -C C:/work/demo branch -d login-page</code></pre></td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>merged_<wbr>branch</code></td><td data-l="Where">new-logo</td><td data-l="Remark">Every commit is in main. Remove its worktree first.<pre><code>git -C C:/work/demo branch -d new-logo</code></pre></td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>old_<wbr>branch</code></td><td data-l="Where">old-idea</td><td data-l="Remark">Its last commit is 300 days old and isn&#x27;t in main.<pre><code>git -C C:/work/demo log --oneline main..old-idea</code></pre></td><td data-l="Flag"><b class="high">High</b></td></tr></tbody></table>
+<details><summary>See the JSON</summary><pre><code>{&quot;schema&quot;: &quot;branchsweep/1&quot;, &quot;repo&quot;: &quot;C:/work/demo&quot;, &quot;clean&quot;: false, &quot;checked&quot;: 6, &quot;findings&quot;: [{&quot;code&quot;: &quot;merged_worktree&quot;, &quot;path&quot;: &quot;C:/work/demo-logo&quot;, &quot;message&quot;: &quot;Its branch new-logo is fully in main. Removing the folder would also delete files that git ignores: .env.local. Move what you need first.&quot;}, {&quot;code&quot;: &quot;merged_branch&quot;, &quot;path&quot;: &quot;login-page&quot;, &quot;message&quot;: &quot;Every commit is in main.&quot;, &quot;command&quot;: &quot;git -C C:/work/demo branch -d login-page&quot;}, {&quot;code&quot;: &quot;merged_branch&quot;, &quot;path&quot;: &quot;new-logo&quot;, &quot;message&quot;: &quot;Every commit is in main. Remove its worktree first.&quot;, &quot;command&quot;: &quot;git -C C:/work/demo branch -d new-logo&quot;}, {&quot;code&quot;: &quot;old_branch&quot;, &quot;path&quot;: &quot;old-idea&quot;, &quot;message&quot;: &quot;Its last commit is 300 days old and isn&#x27;t in main.&quot;, &quot;command&quot;: &quot;git -C C:/work/demo log --oneline main..old-idea&quot;}]}</code></pre></details>
+<h3>Run it yourself</h3><pre><code>branchsweep --days 30</code></pre><details><summary>All options</summary><pre><code>Finds leftover branches, worktrees and stashes.
+
+Usage: branchsweep [OPTIONS] [REPO]
+
+Arguments:
+  [REPO]  Repo to check (default: the current folder)
+
+Options:
+      --base &lt;BRANCH&gt;  The branch finished work goes into (default: the remote&#x27;s default branch,
+                       main or master)
+      --days &lt;N&gt;       Report unmerged branches and stashes untouched for more than this many days
+                       (default 90)
+  -h, --help           Print help
+  -V, --version        Print version
+
+Reports merged and abandoned branches, worktrees that are finished with, and old stashes.
+Most findings have a command for you to run. branchsweep never runs them. When a branch still
+has commits of its own, the command shows them instead of deleting the branch. A worktree with ignored files other
+than caches gets no command, because git would delete those files without asking.
+
+It works from what git knows locally, so run git fetch --prune first.
+
+Exit codes: 0 clean, 1 findings, 2 could not check.
+
+Examples:
+  branchsweep
+  branchsweep --base origin/develop --days 30 C:\work\game
+</code></pre></details><p><a href="#panel">Back to all eight</a></p></section><section class="report" id="mutant"><h2>mutant</h2><p>Makes one small change in a copy of the repo and runs your tests. If they still pass, you can see exactly what changed.</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody><tr><td data-l="Result"><code>survived</code></td><td data-l="Where">src/price.py:2</td><td data-l="Remark">No test noticed when `&gt;=` became `&gt;`.</td><td data-l="Flag"><b class="high">High</b></td></tr></tbody></table>
+<details><summary>See the JSON</summary><pre><code>{&quot;schema&quot;: &quot;mutant/1&quot;, &quot;repo&quot;: &quot;C:/work/demo&quot;, &quot;clean&quot;: false, &quot;possible&quot;: 1, &quot;tried&quot;: 1, &quot;caught&quot;: 0, &quot;timed_out&quot;: 0, &quot;invalid&quot;: 0, &quot;findings&quot;: [{&quot;code&quot;: &quot;survived&quot;, &quot;path&quot;: &quot;src/price.py&quot;, &quot;line&quot;: 2, &quot;message&quot;: &quot;No test noticed when `&gt;=` became `&gt;`.&quot;}]}</code></pre></details>
+<h3>Run it yourself</h3><pre><code>mutant --test &quot;python -m pytest -q&quot;</code></pre><details><summary>All options</summary><pre><code>Breaks code on purpose, in copies, and reports what the tests don&#x27;t notice.
+
+Usage: mutant [OPTIONS] --test &lt;COMMAND&gt; [REPO]
+
+Arguments:
+  [REPO]  Repo to check (default: the current folder)
+
+Options:
+      --test &lt;COMMAND&gt;   Command that runs the tests
+      --build &lt;COMMAND&gt;  Command that checks whether the code builds, so changes that don&#x27;t build
+                         aren&#x27;t counted
+      --only &lt;PATTERN&gt;   Break only files matching this pattern (repeatable); * is any text, and a
+                         pattern without / is a file name
+      --limit &lt;N&gt;        Try at most this many changes, spread over the code (default 40)
+      --jobs &lt;N&gt;         Copies to work in at the same time (default 4)
+      --work &lt;FOLDER&gt;    Folder for the copies (default: the temporary folder)
+  -h, --help             Print help
+  -V, --version          Print version
+
+Makes small changes such as == to !=, one at a time, and runs the tests after each. A change
+that no test notices is reported as survived: a test is missing there, or the change makes no
+difference.
+
+It works in temporary copies outside the repo and deletes them afterwards. It compares
+checksums to prove that the repo didn&#x27;t change. The copies hold tracked and new files, but
+nothing that .gitignore leaves out, and no .git folder.
+
+Commands are split at spaces and run without a shell. For a script, use cmd /c.
+
+Exit codes: 0 every change was noticed, 1 some survived, 2 could not check.
+
+Examples:
+  mutant --test &quot;cargo test&quot; --build &quot;cargo check&quot; --only &quot;src/parse.rs&quot;
+  mutant --test &quot;blood test --engine native&quot; --build &quot;blood check&quot; --limit 60 C:\work\app
+</code></pre></details><p><a href="#panel">Back to all eight</a></p></section><section class="report" id="exrpeek"><h2>exrpeek</h2><p>Reads EXR headers and checks for incomplete files without decoding the pixels. You can also run it as an MCP server.</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody><tr><td data-l="Result"><code>missing_<wbr>chunks</code></td><td data-l="Where">C:/work/shot010/beauty.1006.exr</td><td data-l="Remark">Pixel data is missing.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>truncated</code></td><td data-l="Where">C:/work/shot010/beauty.1006.exr</td><td data-l="Remark">The file ends too early.</td><td data-l="Flag"><b class="high">High</b></td></tr></tbody></table>
+<details><summary>See the JSON</summary><pre><code>{&quot;schema&quot;: &quot;exrpeek/1&quot;, &quot;summary&quot;: true, &quot;files&quot;: 4, &quot;healthy&quot;: 3, &quot;unhealthy&quot;: 1, &quot;group_count&quot;: 1, &quot;groups&quot;: [{&quot;count&quot;: 4, &quot;first&quot;: &quot;C:/work/shot010/beauty.1001.exr&quot;, &quot;last&quot;: &quot;C:/work/shot010/beauty.1006.exr&quot;, &quot;parts&quot;: [{&quot;name&quot;: null, &quot;view&quot;: null, &quot;storage&quot;: &quot;scanline&quot;, &quot;display_window&quot;: [0, 0, 15, 7], &quot;compression&quot;: &quot;none&quot;, &quot;pixel_aspect_ratio&quot;: 1.0, &quot;fps&quot;: null, &quot;tiles&quot;: null, &quot;layers&quot;: [{&quot;name&quot;: &quot;&quot;, &quot;pixel_type&quot;: &quot;half&quot;, &quot;channels&quot;: [&quot;Y&quot;]}]}]}], &quot;unhealthy_files&quot;: [{&quot;path&quot;: &quot;C:/work/shot010/beauty.1006.exr&quot;, &quot;codes&quot;: [&quot;missing_chunks&quot;, &quot;truncated&quot;]}]}</code></pre></details>
+<h3>Run it yourself</h3><pre><code>exrpeek --summary renders\shot010</code></pre><details><summary>All options</summary><pre><code>Reports what is inside OpenEXR files as JSON, without reading pixels.
+
+Usage: exrpeek [OPTIONS] [PATH]...
+
+Arguments:
+  [PATH]...  EXR files or folders
+
+Options:
+      --summary      One object for all files, grouping those whose headers match
+      --attrs        Include every attribute, with text over 2000 bytes cut
+      --attr &lt;NAME&gt;  Include this attribute in full (repeatable)
+      --pretty       Indent the JSON
+      --schema       Print the JSON Schema of the output and exit
+      --mcp          Answer an agent&#x27;s requests over MCP on standard input and output
+  -h, --help         Print help
+  -V, --version      Print version
+
+Output: one JSON object per line and per file, or one object in all with --summary.
+A folder means every .exr file directly inside it.
+
+Exit codes: 0 every file is readable, valid and complete; 1 at least one is not; 2 wrong usage.
+
+Examples:
+  exrpeek beauty.1001.exr
+  exrpeek --summary renders/shot010
+  exrpeek --attr owner --attr comments beauty.1001.exr
+
+For agents: exrpeek --mcp is an MCP server with the tools inspect_exr and summarize_exr.
+</code></pre></details><p><a href="#panel">Back to all eight</a></p></section><section class="report" id="framegaps"><h2>framegaps</h2><p>Checks the numbers in the filenames. Give it the shot range if you want to catch frames missing at either end.</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody><tr><td data-l="Result"><code>missing</code></td><td data-l="Where">C:/work/shot010/beauty.#.exr</td><td data-l="Remark">Frames 1003 to 1004 are missing.</td><td data-l="Flag"><b class="high">High</b></td></tr></tbody></table>
+<details><summary>See the JSON</summary><pre><code>{&quot;schema&quot;: &quot;framegaps/1&quot;, &quot;clean&quot;: false, &quot;sequences&quot;: [{&quot;name&quot;: &quot;C:/work/shot010/beauty.#.exr&quot;, &quot;first&quot;: 1001, &quot;last&quot;: 1006, &quot;frames&quot;: 4, &quot;missing&quot;: [{&quot;first&quot;: 1003, &quot;last&quot;: 1004}]}]}</code></pre></details>
+<h3>Run it yourself</h3><pre><code>framegaps renders\shot010</code></pre><details><summary>All options</summary><pre><code>Finds missing frames in image sequences.
+
+Usage: framegaps [OPTIONS] [FOLDER]...
+
+Arguments:
+  [FOLDER]...  Folders to check, without their subfolders
+
+Options:
+      --text                Print a line for each sequence instead of JSON
+      --each                With --text, list every missing frame. Gaps of over 1000 frames stay
+                            ranges
+      --range &lt;FIRST-LAST&gt;  The frames each sequence should have, such as 1001-1040
+  -h, --help                Print help
+  -V, --version             Print version
+
+Without a folder it reads file names from standard input, one per line. It goes by names such as
+beauty.1001.exr and beauty_1001.exr, and never opens the files. Without --range it can&#x27;t know about
+frames missing before the first or after the last one. With it, every sequence is checked against
+that range, and frames outside it are left alone.
+
+Exit codes: 0 no gaps, 1 frames are missing, 2 could not check, or no frames found.
+
+Examples:
+  framegaps renders/shot010
+  framegaps --text --range 1001-1040 renders/shot010
+  git ls-files | framegaps
+</code></pre></details><p><a href="#panel">Back to all eight</a></p></section><section class="report" id="blendpeek"><h2>blendpeek</h2><p>Lists missing textures and linked files in a .blend without opening Blender.</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody><tr><td data-l="Result"><code>missing</code></td><td data-l="Where">C:/work/assets/crane.blend</td><td data-l="Remark">This library isn&#x27;t there.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>missing</code></td><td data-l="Where">C:/work/scenes/tex/rust.png</td><td data-l="Remark">This image isn&#x27;t there.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>cut_<wbr>short</code></td><td data-l="Where">C:/work/scenes/shot020.blend</td><td data-l="Remark">The file ends too early.</td><td data-l="Flag"><b class="high">High</b></td></tr></tbody></table>
+<details><summary>See the JSON</summary><pre><code>{&quot;schema&quot;: &quot;blendpeek/1&quot;, &quot;path&quot;: &quot;C:/work/scenes/shot010.blend&quot;, &quot;ok&quot;: true, &quot;complete&quot;: true, &quot;file_size&quot;: 4389, &quot;compression&quot;: &quot;none&quot;, &quot;version&quot;: &quot;5.2&quot;, &quot;subversion&quot;: 44, &quot;min_version&quot;: &quot;4.5&quot;, &quot;contents&quot;: {&quot;scenes&quot;: 1, &quot;images&quot;: 2}, &quot;object_types&quot;: {}, &quot;scenes&quot;: [{&quot;name&quot;: &quot;Scene&quot;, &quot;active&quot;: true, &quot;engine&quot;: &quot;CYCLES&quot;, &quot;frame_start&quot;: 1001, &quot;frame_end&quot;: 1096, &quot;fps&quot;: 24.0, &quot;width&quot;: 1920, &quot;height&quot;: 1080, &quot;percentage&quot;: 100}], &quot;files&quot;: {&quot;found&quot;: 1, &quot;missing&quot;: 2, &quot;packed&quot;: 0}, &quot;missing&quot;: [{&quot;kind&quot;: &quot;library&quot;, &quot;name&quot;: &quot;crane.blend&quot;, &quot;path&quot;: &quot;//../assets/crane.blend&quot;, &quot;resolved&quot;: &quot;C:/work/assets/crane.blend&quot;}, {&quot;kind&quot;: &quot;image&quot;, &quot;name&quot;: &quot;rust.png&quot;, &quot;path&quot;: &quot;//tex/rust.png&quot;, &quot;resolved&quot;: &quot;C:/work/scenes/tex/rust.png&quot;}], &quot;libraries&quot;: [{&quot;name&quot;: &quot;crane.blend&quot;, &quot;path&quot;: &quot;//../assets/crane.blend&quot;, &quot;status&quot;: &quot;missing&quot;, &quot;item_count&quot;: 2, &quot;items&quot;: [&quot;objects/Crane&quot;, &quot;materials/Paint&quot;]}]}
+{&quot;schema&quot;: &quot;blendpeek/1&quot;, &quot;path&quot;: &quot;C:/work/scenes/shot020.blend&quot;, &quot;ok&quot;: true, &quot;complete&quot;: false, &quot;file_size&quot;: 3489, &quot;compression&quot;: &quot;none&quot;, &quot;version&quot;: &quot;5.2&quot;, &quot;subversion&quot;: null, &quot;min_version&quot;: null, &quot;contents&quot;: {&quot;scenes&quot;: 1, &quot;images&quot;: 2}, &quot;object_types&quot;: null, &quot;scenes&quot;: null, &quot;files&quot;: null, &quot;missing&quot;: null, &quot;libraries&quot;: null}</code></pre></details>
+<h3>Run it yourself</h3><pre><code>blendpeek scenes\shot010.blend</code></pre><details><summary>All options</summary><pre><code>Reports what is inside Blender files as JSON, without Blender.
+
+Usage: blendpeek [OPTIONS] [PATH]...
+
+Arguments:
+  [PATH]...  Blender files or folders
+
+Options:
+      --files    List every file it uses, not only the missing ones
+      --pretty   Indent the JSON
+      --schema   Print the JSON Schema of the output and exit
+  -h, --help     Print help
+  -V, --version  Print version
+
+Output: one JSON object per line and per file.
+A folder means every .blend file directly inside it.
+
+Exit codes: 0 every file is readable and complete, and all files it uses are there; 1 at least one is not; 2 wrong usage.
+
+Examples:
+  blendpeek shot010.blend
+  blendpeek --files --pretty shot010.blend
+  blendpeek assets\props
+</code></pre></details><p><a href="#panel">Back to all eight</a></p></section><section class="report" id="blendsweep"><h2>blendsweep</h2><p>Lists old Blender backups and textures I couldn&#x27;t match to a scene. Check the paths before deleting anything.</p>
+<table class="stack"><thead><tr><th>Result</th><th>Where</th><th>Remark</th><th>Flag</th></tr></thead><tbody><tr><td data-l="Result"><code>unused_<wbr>texture</code></td><td data-l="Where">tex/wood_v#.png</td><td data-l="Remark">No .blend file here loads these 3 images, and no file here mentions their names.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>maybe_<wbr>unused</code></td><td data-l="Where">tex/rust.png</td><td data-l="Remark">No .blend file here loads this image, but look at robot.blend1 first: its name is in it.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>only_<wbr>copy</code></td><td data-l="Where">old/arm.blend1</td><td data-l="Remark">Blender&#x27;s backup of arm.blend, which is gone. This may be the only copy.</td><td data-l="Flag"><b class="high">High</b></td></tr><tr><td data-l="Result"><code>old_<wbr>backup</code></td><td data-l="Where">robot.blend1</td><td data-l="Remark">Blender&#x27;s backup of robot.blend, which is still there.</td><td data-l="Flag"><b class="high">High</b></td></tr></tbody></table>
+<details><summary>See the JSON</summary><pre><code>{&quot;schema&quot;: &quot;blendsweep/1&quot;, &quot;folder&quot;: &quot;C:/work/robot&quot;, &quot;clean&quot;: false, &quot;blend_files&quot;: 1, &quot;images&quot;: 5, &quot;used&quot;: 1, &quot;renders&quot;: 0, &quot;not_searched&quot;: 0, &quot;links_not_followed&quot;: 0, &quot;textures_checked&quot;: true, &quot;findings&quot;: [{&quot;code&quot;: &quot;unused_texture&quot;, &quot;path&quot;: &quot;tex/wood_v#.png&quot;, &quot;numbers&quot;: &quot;001-003&quot;, &quot;files&quot;: 3, &quot;bytes&quot;: 12288, &quot;message&quot;: &quot;No .blend file here loads these 3 images, and no file here mentions their names.&quot;}, {&quot;code&quot;: &quot;maybe_unused&quot;, &quot;path&quot;: &quot;tex/rust.png&quot;, &quot;files&quot;: 1, &quot;bytes&quot;: 4096, &quot;message&quot;: &quot;No .blend file here loads this image, but look at robot.blend1 first: its name is in it.&quot;}, {&quot;code&quot;: &quot;only_copy&quot;, &quot;path&quot;: &quot;old/arm.blend1&quot;, &quot;files&quot;: 1, &quot;bytes&quot;: 701, &quot;message&quot;: &quot;Blender&#x27;s backup of arm.blend, which is gone. This may be the only copy.&quot;}, {&quot;code&quot;: &quot;old_backup&quot;, &quot;path&quot;: &quot;robot.blend1&quot;, &quot;files&quot;: 1, &quot;bytes&quot;: 1853, &quot;message&quot;: &quot;Blender&#x27;s backup of robot.blend, which is still there.&quot;}]}</code></pre></details>
+<h3>Run it yourself</h3><pre><code>blendsweep D:\projects\robot</code></pre><details><summary>All options</summary><pre><code>Finds textures that no Blender file uses, and old backups.
+
+Usage: blendsweep [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]  Project folder (default: the current folder)
+
+Options:
+      --skip &lt;PATTERN&gt;  Don&#x27;t report files matching this pattern (repeatable); * is any text, and a
+                        pattern without / is a file name
+  -h, --help            Print help
+  -V, --version         Print version
+
+Reads every .blend file in a folder and everything below it, and reports as JSON:
+  unused_texture     no .blend file here loads this image, and no file here mentions its name
+  maybe_unused       no .blend file here loads this image, but some file mentions its name
+  old_backup         a .blend1 file whose original is still there
+  only_copy          a .blend1 file whose original is gone
+  unreadable_blend   while there is one of these, no texture is called unused
+  unreadable_folder  the same
+
+It never changes or deletes anything. Give it the top folder of a project: a .blend file outside the folder
+can use textures inside it, and blendsweep would not know.
+
+Exit codes: 0 clean, 1 findings, 2 could not check.
+
+Examples:
+  blendsweep D:\projects\robot
+  blendsweep --skip &quot;references/&quot; --skip &quot;*_preview.png&quot; D:\projects\robot
+</code></pre></details><p><a href="#panel">Back to all eight</a></p></section></main>
+<footer class="band"><p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, an early pre-alpha language, and tested only on Windows 11. <a href="production.html#how-far-to-trust-them">How far to trust it</a>. MIT licence. <a href="https://byvfx.github.io/notes/blood-panel/">Blood in the Pipeline</a></p></footer>
+</body></html>

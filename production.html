@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Running Blood Panel on a project · blood-panel</title><meta name="description" content="The tools in git hooks, CI and coding agents, and what each one can&#x27;t do.">
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css"></head><body>
+<header class="band"><a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 6 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7 7-13Z"/></svg>blood-panel</a><nav aria-label="Pages"><a href="index.html">Home</a><a href="tools.html">The panel</a><a href="production.html" aria-current=page>Use the tools</a><a href="using-blood.html">Using Blood</a><a href="model-test.html">AI test</a><a href="notes.html">Lab notes</a><a href="https://github.com/byvfx/blood-panel">GitHub</a></nav></header>
+<div class="band doc"><nav class="toc" aria-label="On this page"><a href="#how-far-to-trust-them">How far to trust them</a><a href="#get-the-programs">Get the programs</a><a href="#in-a-git-hook">In a git hook</a><a href="#in-ci">In CI</a><a href="#with-a-coding-agent">With a coding agent</a><a href="#read-the-output">Read the output</a><a href="#what-each-tool-cant-do">What each tool can't do</a><a href="#move-to-a-newer-blood">Move to a newer Blood</a></nav><main><h1 id="running-blood-panel-on-a-project">Running Blood Panel on a project</h1>
+<p>I'd start with a folder you know. Point <code>framegaps</code> at a shot where you already know the frame range, or run <code>strays</code> on a repo you've worked in for a while. It's a lot easier to tell if the results make sense that way.</p>
+<p>If you want to automate a check, I've included examples for <a href="#in-a-git-hook">Git hooks</a>, <a href="#in-ci">CI</a> and <a href="#with-a-coding-agent">coding agents</a>.</p>
+<h2 id="how-far-to-trust-them">How far to trust them</h2>
+<p>A clean result only covers what that tool could check. For instance, <code>framegaps</code> can tell you that frame 1012 is there. It can't tell you whether the render finished writing.</p>
+<ul>
+<li><strong>Blood is early pre-alpha.</strong> Its authors warn that it accepts some unsafe programs and that its cryptography isn't
+  audited. These tools use no cryptography and no network, but a compiler bug could still make one crash or miss
+  something.</li>
+<li><strong>I've only tested them on Windows 11</strong>, with Blood 0.0.26 and git 2.43. Nothing in them should need Windows, but I
+  haven't tried Linux or macOS, and some of the tests run only on Windows.</li>
+<li><strong>A clean result means "found nothing", not "nothing is there".</strong> <a href="#what-each-tool-cant-do">What each tool can't do</a>
+  says why.</li>
+<li><strong>They leave your files alone.</strong> For the four repo checkers you don't have to take my word for it: the test suite
+  compares every file before and after, <code>.git</code> included. <code>mutant</code> still deserves some thought, because it
+  <a href="#mutant">runs your tests</a>.</li>
+</ul>
+<h2 id="get-the-programs">Get the programs</h2>
+<p>Download the zip from the <a href="https://github.com/byvfx/blood-panel/releases/latest">latest release</a>, or build locally from a commit you've reviewed.</p>
+<pre><code class="language-powershell">git checkout &lt;a commit you have looked at&gt;
+pwsh tools/check.ps1
+</code></pre>
+<p>You'll find the eight programs in <code>dist</code>, along with a <code>SHA256SUMS.txt</code>. Either way, put the folder on your <code>PATH</code> and
+you're set, with a few things to know:</p>
+<ul>
+<li><strong>On another computer</strong> they need the <a href="https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist">Microsoft Visual C++
+  Redistributable</a> for x64, which most Windows
+  computers already have. The repo checkers also need git.</li>
+<li><strong>Older processors:</strong> the ones in the zip run on any 64-bit Intel or AMD processor. Your own builds need AVX2, unless
+  you set <code>$env:BLOOD_CPU = "x86-64"</code> before you build.</li>
+<li><strong>They aren't signed,</strong> so Windows may warn about copies downloaded from the internet.</li>
+</ul>
+<h2 id="in-a-git-hook">In a git hook</h2>
+<p><code>strays</code> is quick enough to run before every commit. Save this as <code>.githooks/pre-commit</code> in your repo:</p>
+<pre><code class="language-sh">#!/bin/sh
+# Stops the commit when strays finds something, or can't check.
+exec strays --allow &quot;tests/*.exr&quot; --max-mb 10
+</code></pre>
+<p>Then turn it on. Git won't share this setting for you, so everyone who clones the repo has to run it once:</p>
+<pre><code class="language-powershell">git config core.hooksPath .githooks
+</code></pre>
+<p>It checks what you're about to commit, and that includes <code>git commit -a</code>. It does look at the whole repo every time, so
+clean up or <code>--allow</code> whatever is already there first. Otherwise it will stop every single commit, and you'll soon hate
+it. Anyone can skip the hook with <code>git commit --no-verify</code>, so back it up with CI for anything that really matters.</p>
+<h2 id="in-ci">In CI</h2>
+<p>I run each check in a separate step. In PowerShell, a successful second command can hide the first command's failure.</p>
+<pre><code class="language-yaml">- run: strays --max-mb 10
+- run: docdrift
+</code></pre>
+<ul>
+<li><strong><code>strays</code> and <code>docdrift</code></strong> are safe to let decide whether a build passes.</li>
+<li><strong><code>branchsweep</code></strong> is happier in your own clone, because that's where worktrees and stashes live. In CI it needs the
+  full history: <code>fetch-depth: 0</code> with <code>actions/checkout</code>.</li>
+<li><strong><code>mutant</code></strong> shouldn't get a vote. Some changes make no difference to what the code does, so no test could ever catch
+  them. Run it overnight, or just on the files a branch changed:</li>
+</ul>
+<pre><code class="language-powershell">$only = git diff --name-only --diff-filter=d origin/main... -- &quot;*.py&quot; | ForEach-Object { &quot;--only&quot;; $_ }
+if ($only) { mutant --test &quot;python -m pytest -q&quot; @only }
+</code></pre>
+<p>This repo's own <a href="https://github.com/byvfx/blood-panel/blob/main/.github/workflows/check.yml">workflow</a> shows how to install Blood with a fixed version and checksum.</p>
+<h2 id="with-a-coding-agent">With a coding agent</h2>
+<p>I went with JSON so an agent could read the same results I get in PowerShell. Here's an example for <code>AGENTS.md</code> or <code>CLAUDE.md</code>.</p>
+<pre><code class="language-text">Before you commit, run `strays` and `docdrift`. Exit code 0 is clean, 1 means findings, 2 means it could not check.
+Fix what they report. If a finding is wrong, say so instead of hiding it with --allow or --skip.
+Never run the commands that `branchsweep` suggests without asking me.
+</code></pre>
+<p>For EXR files, start with <code>exrpeek --summary</code> on a folder. Frames whose headers match count as one group, so an odd
+frame shows up as a second group, and <code>unhealthy_files</code> lists broken ones. Then run <code>exrpeek</code> on the files that stand
+out.</p>
+<p>For Blender files, <code>blendpeek</code> saves the agent from starting Blender just to see what a file needs. Point it at a file or
+a folder before a render: anything in <code>missing</code> would come out pink, or not at all.</p>
+<p><code>blendsweep</code> is for tidying up. Tell the agent to leave the deleting to you:</p>
+<pre><code class="language-text">To tidy a Blender project, run `blendsweep` on its top folder and show me what it finds. Never delete anything yourself.
+For each `maybe_unused`, look into the file it names and tell me what it does with the texture.
+</code></pre>
+<h3 id="exrpeek-as-an-mcp-server"><code>exrpeek</code> as an MCP server</h3>
+<p>An agent that speaks <a href="https://modelcontextprotocol.io">MCP</a> doesn't need the command line at all. <code>exrpeek --mcp</code> gives
+it two tools: <code>summarize_exr</code> for folders and long lists, and <code>inspect_exr</code> for a single file. They return the same JSON
+as the command.</p>
+<p>In Claude Code, this adds it to all your projects:</p>
+<pre><code class="language-powershell">claude mcp add --scope user exrpeek -- C:\path\to\exrpeek.exe --mcp
+</code></pre>
+<p>Most other programs want something like this in their settings:</p>
+<pre><code class="language-json">{ &quot;mcpServers&quot;: { &quot;exrpeek&quot;: { &quot;command&quot;: &quot;C:\\path\\to\\exrpeek.exe&quot;, &quot;args&quot;: [&quot;--mcp&quot;] } } }
+</code></pre>
+<p>Then ask it something like "which frames in <code>D:\renders\shot010</code> are broken, and why?" A few things to know:</p>
+<ul>
+<li><strong>It only reads,</strong> and never sends anything anywhere itself. But the agent can point it at any file or network folder
+  you can open, and sees the answer.</li>
+<li><strong>It wants full paths,</strong> because the agent can't know which folder the server runs in.</li>
+<li><strong>Answers stop at 100,000 bytes.</strong> Some files carry whole scripts in their attributes, and I'd rather not feed those to
+  an agent by accident.</li>
+</ul>
+<h2 id="read-the-output">Read the output</h2>
+<p>Every repo checker prints one object:</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schema</code></td>
+<td>The tool and the version of this format, such as <code>strays/1</code>. New fields may appear without a new version</td>
+</tr>
+<tr>
+<td><code>repo</code></td>
+<td>The repo it checked. <code>strays</code> and <code>docdrift</code> give its top folder, the other two the path you gave</td>
+</tr>
+<tr>
+<td><code>clean</code></td>
+<td><code>true</code> when <code>findings</code> is empty</td>
+</tr>
+<tr>
+<td><code>findings</code></td>
+<td>Each has a <code>code</code>, a <code>path</code> and a <code>message</code>. Some also have a <code>line</code> or a <code>command</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>If you're writing a script, go by <code>code</code>. That stays the same, while I may reword a <code>message</code> at any time.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Codes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>strays</code></td>
+<td><code>secret_name</code>, <code>build_output</code>, <code>backup_file</code>, <code>system_file</code>, <code>render_data</code>, <code>ignored_but_tracked</code>, <code>large_file</code></td>
+</tr>
+<tr>
+<td><code>docdrift</code></td>
+<td><code>broken_link</code>, <code>unmentioned_folder</code>, <code>unknown_flag</code></td>
+</tr>
+<tr>
+<td><code>branchsweep</code></td>
+<td><code>merged_branch</code>, <code>gone_branch</code>, <code>old_branch</code>, <code>merged_worktree</code>, <code>missing_worktree</code>, <code>old_stash</code></td>
+</tr>
+<tr>
+<td><code>mutant</code></td>
+<td><code>survived</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>framegaps</code> prints one object with a list of <code>sequences</code>, or a readable line for each with <code>--text</code>. <code>exrpeek</code>
+prints one object for each file, and <code>exrpeek --schema</code> prints a JSON Schema for it. These are the fields to look at
+first:</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ok</code></td>
+<td>The header could be read. If not, <code>error.code</code> says why, such as <code>empty_file</code> or <code>not_exr</code></td>
+</tr>
+<tr>
+<td><code>valid</code></td>
+<td>The header follows the spec: <code>problems</code> has no entry with severity <code>error</code></td>
+</tr>
+<tr>
+<td><code>complete</code></td>
+<td>All full-size pixel data is in the file. <code>false</code> for partial copies and unfinished renders</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>blendpeek</code> does the same for each Blender file, and has a <code>--schema</code> too:</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ok</code></td>
+<td>The file could be read. If not, <code>error.code</code> says why, such as <code>not_blend</code> or <code>damaged</code></td>
+</tr>
+<tr>
+<td><code>complete</code></td>
+<td>The whole file is there. <code>false</code> for partial copies, and then most other fields are <code>null</code></td>
+</tr>
+<tr>
+<td><code>missing</code></td>
+<td>Textures, linked files, sounds and so on that aren't where the file expects them, with the full path it tried</td>
+</tr>
+<tr>
+<td><code>libraries</code></td>
+<td>The <code>.blend</code> files it links to, and what it takes from each</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>blendsweep</code> prints one object for the whole folder. Its <code>findings</code> have a <code>code</code>, a <code>path</code>, a <code>message</code>, and the number
+of <code>files</code> and <code>bytes</code>. Numbered images share one finding, and <code>numbers</code> says which ones:</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>Code</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>unused_texture</code></td>
+<td>No <code>.blend</code> file in the folder loads it, and no file in the folder mentions its name</td>
+</tr>
+<tr>
+<td><code>maybe_unused</code></td>
+<td>No <code>.blend</code> file loads it, but its name turns up somewhere. The message says where to look</td>
+</tr>
+<tr>
+<td><code>old_backup</code></td>
+<td>A <code>.blend1</code>, <code>.blend2</code> and so on, whose original is still there</td>
+</tr>
+<tr>
+<td><code>only_copy</code></td>
+<td>The same, but the original is gone. Think twice</td>
+</tr>
+<tr>
+<td><code>unreadable_blend</code>, <code>unreadable_folder</code></td>
+<td>Something couldn't be read, so it says nothing about textures at all</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="what-each-tool-cant-do">What each tool can't do</h2>
+<h3 id="strays">strays</h3>
+<p>It goes by names and sizes and never looks inside a file, so a password sitting in ordinary code gets right past it. Use
+a real secret scanner for that. And if a secret was ever committed, deleting the file won't save you: change the secret.</p>
+<p>In a partial clone git may not know all sizes, and <code>size_unknown</code> counts those files.</p>
+<h3 id="docdrift">docdrift</h3>
+<p>It doesn't check web links or <code>#section</code> links. It checks a command's flags only if you name the command with
+<code>--command</code>, because it has to run it to read its help.</p>
+<h3 id="branchsweep">branchsweep</h3>
+<p>It only knows what your local git knows, so run <code>git fetch --prune</code> first. It never runs the commands it suggests. That
+part is yours, so read each one before you do.</p>
+<ul>
+<li>Only fully merged branches get a delete command, and never <code>main</code>, <code>master</code>, <code>develop</code> or a remote's default branch. A
+  branch that was squash-merged doesn't count as merged, because its own commits aren't in the base.</li>
+<li>Here's one that surprised me: <code>git worktree remove</code> deletes ignored files such as <code>.env</code> without asking. If a worktree
+  holds any, apart from caches, you get a warning instead of a command.</li>
+</ul>
+<h3 id="mutant">mutant</h3>
+<p>It works in temporary copies outside the repo and compares checksums to prove that the repo didn't change. But it runs
+your tests many times, several at once, with your permissions:</p>
+<ul>
+<li><strong>Tests that touch something real will really touch it.</strong> Don't use it with tests that reach a shared database, a paid
+  service or fixed folders on your computer.</li>
+<li>The copies have no <code>.git</code> folder and none of the files git ignores, such as <code>.env</code> or <code>node_modules</code>. The tests must
+  pass without them.</li>
+<li>Commands run without a shell. For a script, use <code>cmd /c</code>.</li>
+<li>It tries at most 40 changes unless you raise <code>--limit</code>, and takes about as long as that many test runs, divided by
+  <code>--jobs</code>.</li>
+</ul>
+<h3 id="exrpeek">exrpeek</h3>
+<p>It reads the header and chunk tables, never pixels, so large files are as quick as small ones. <code>complete</code> means the
+pixel data is there, not that it can be decoded. Folders aren't searched recursively, and <code>--summary</code> ignores data
+windows, timecodes and custom attributes when it groups files.</p>
+<h3 id="framegaps">framegaps</h3>
+<p>It goes by file names alone. If a render stopped early, it can't tell, because it doesn't know where the shot should
+end. So give it the shot's range:</p>
+<pre><code class="language-text">&gt; framegaps --text --range 1001-1040 renders
+renders/beauty.#.exr  1005-1035  missing 10: 1001-1004, 1023, 1036-1040
+</code></pre>
+<p>Without <code>--range</code>, the same folder has just frame 1023 missing. Add <code>--each</code> to get every missing frame by number
+instead of ranges.</p>
+<ul>
+<li>The range goes for every sequence in the folder. If some have another range, check those on their own.</li>
+<li>If you render every second frame on purpose, it calls the ones in between missing.</li>
+<li>An empty file counts as a frame, but <code>exrpeek</code> will catch those.</li>
+</ul>
+<h3 id="blendpeek">blendpeek</h3>
+<p>It reads which files a scene uses and looks whether they're there. It doesn't open them, so a broken texture counts as
+found. A 370 MB file took it about 10 ms, or 0.3 seconds for a compressed one of 320 MB.</p>
+<p>I compared it with what Blender 4.2, 5.1 and 5.2 say about their own files, including the ones that come with
+Blender. Files from older versions should work, but I've only tried those on samples I made myself. Some things it doesn't
+do:</p>
+<ul>
+<li><strong>Sequences and tiles:</strong> for an image sequence it checks the one frame that Blender stores, and for numbered tiles
+  one is enough. <code>framegaps</code> can check the rest.</li>
+<li><strong>It doesn't follow links further.</strong> If a linked file has missing textures of its own, run <code>blendpeek</code> on that one too.</li>
+<li><strong>It misses some files:</strong> clips and sounds that only a video-editing strip uses, and anything an add-on or a script
+  loads.</li>
+<li><strong>It checks paths on this computer.</strong> <code>Z:\textures</code> may exist on the render farm and not on your laptop.</li>
+<li>Files from the old big-endian computers, such as PowerPC Macs, get <code>unsupported_version</code>.</li>
+</ul>
+<h3 id="blendsweep">blendsweep</h3>
+<p>A wrong answer here could cost you a texture, so it would rather say "maybe". I tested it by making projects in Blender
+4.2, 5.1 and 5.2, deleting everything it called unused, and opening them again. Nothing was missing. Still, move things
+to another folder first, and delete them once you're sure.</p>
+<ul>
+<li><strong>Give it the top folder of the project.</strong> A <code>.blend</code> file somewhere else can use textures in this folder, and
+  <code>blendsweep</code> would never know. The same goes for links to other folders, which it doesn't follow. It counts them in
+  <code>links_not_followed</code>.</li>
+<li><strong>It can't look inside packed formats</strong> other than <code>.blend</code>, such as <code>.usdc</code> and <code>.zip</code>, or read text saved as UTF-16.
+  It doesn't search files over
+  256 MB either, and counts them in <code>not_searched</code>.</li>
+<li><strong>A script can put a name together from pieces.</strong> Then the name itself isn't written anywhere, and the texture looks
+  unused.</li>
+<li><strong>It only sweeps images and backups,</strong> not videos, sounds or caches.</li>
+<li>Images where a scene saves its renders count as <code>renders</code>, and it leaves them alone. Folders whose name starts with a
+  dot are ignored.</li>
+<li><code>--skip</code> keeps files out of the report. A skipped <code>.blend</code> file still counts as using its textures, unless it can't be
+  read.</li>
+</ul>
+<h2 id="move-to-a-newer-blood">Move to a newer Blood</h2>
+<p>Check <code>workspace.blood</code> before changing compiler versions. Blood was moving pretty quickly when I wrote these, and a newer release can break a build that worked yesterday. Here's how I'd update it.</p>
+<ol>
+<li>Read the <code>UPGRADE.md</code> of the new <a href="https://github.com/anomalyco/blood/releases">release</a>.</li>
+<li>Change the version in <code>workspace.blood</code>, and the version and checksum in <code>.github/workflows/check.yml</code>.</li>
+<li>Run <code>pwsh tools/check.ps1</code>, and hand out the new programs only if it passes.</li>
+</ol></main></div>
+<footer class="band"><p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, an early pre-alpha language, and tested only on Windows 11. <a href="production.html#how-far-to-trust-them">How far to trust it</a>. MIT licence. <a href="https://byvfx.github.io/notes/blood-panel/">Blood in the Pipeline</a></p></footer>
+</body></html>

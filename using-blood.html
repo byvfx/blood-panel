@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>What I learned using Blood · blood-panel</title><meta name="description" content="The traps I hit building eight small tools in Blood, what I liked, and whether I&#x27;d use it again.">
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css"></head><body>
+<header class="band"><a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 6 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7 7-13Z"/></svg>blood-panel</a><nav aria-label="Pages"><a href="index.html">Home</a><a href="tools.html">The panel</a><a href="production.html">Use the tools</a><a href="using-blood.html" aria-current=page>Using Blood</a><a href="model-test.html">AI test</a><a href="notes.html">Lab notes</a><a href="https://github.com/byvfx/blood-panel">GitHub</a></nav></header>
+<div class="band doc"><nav class="toc" aria-label="On this page"><a href="#traps-i-hit">Traps I hit</a><a href="#what-i-liked">What I liked</a><a href="#a-blood-function-inside-houdini">A Blood function inside Houdini</a><a href="#would-i-use-it-again">Would I use it again?</a></nav><main><h1 id="what-i-learned-using-blood">What I learned using Blood</h1>
+<p>I spent a few days trying Blood 0.0.26 on Windows 11. Most of that time went into eight small CLI tools. I also tried checking an approval rule and calling a Blood DLL from Houdini.</p>
+<p>If you're trying it yourself, <code>blood guide</code> ships with the compiler. These are the bits I had to figure out as I went.</p>
+<h2 id="traps-i-hit">Traps I hit</h2>
+<p>The one that took a little explaining was a test that passed in memory and failed on disk. The in-memory filesystem uses Unix paths, even when I'm on Windows.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>What happened</th>
+<th>What worked for me</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tests with in-memory files didn't run</td>
+<td><code>blood test --engine native</code>, which needs LLVM</td>
+</tr>
+<tr>
+<td><code>let x = [1, 2]</code> wasn't the <code>Vec</code> a function wanted</td>
+<td>Writing the type: <code>let x: Vec&lt;u64&gt; = [1, 2]</code></td>
+</tr>
+<tr>
+<td><code>"a" + "b"</code> didn't compile</td>
+<td><code>"${a}${b}"</code>. A literal dollar sign is <code>$$</code></td>
+</tr>
+<tr>
+<td>A value from a loop couldn't be stored</td>
+<td>It was only borrowed, so I stored <code>x.clone()</code></td>
+</tr>
+<tr>
+<td><code>test</code> couldn't be used as a name</td>
+<td>It's a keyword. <code>r#test</code> is fine</td>
+</tr>
+<tr>
+<td><code>std.path.is_abs</code> said no to <code>C:\work</code></td>
+<td>It knows only Unix paths. <code>std.path.is_abs_in(std.path.host_flavor(), p)</code> gets it right</td>
+</tr>
+<tr>
+<td>A program that timed out raised an error</td>
+<td>On Windows you get an <code>IoError</code> of kind <code>.TimedOut</code>, and <code>timed_out</code> isn't set. I catch the error</td>
+</tr>
+<tr>
+<td>Tests passed in memory but the program failed on Windows</td>
+<td>In-memory files use Unix paths. Now I test paths on a real temporary folder too</td>
+</tr>
+<tr>
+<td><code>std.sys.Fs.list</code> left out a file on Windows</td>
+<td>It skips names with broken Unicode (half a surrogate pair) without an error. <code>list_lossless</code> should report them, but on Windows it doesn't (<a href="https://github.com/anomalyco/blood/issues/3469">known bug</a>). The only way I know around it is calling Windows directly. Such names are rare, so I left it: <code>exrpeek</code> and <code>framegaps</code> miss them too</td>
+</tr>
+<tr>
+<td>A <code>.cmd</code> or <code>.bat</code> file wouldn't start</td>
+<td>Running it through <code>cmd /c</code></td>
+</tr>
+<tr>
+<td>I couldn't keep a closure in a variable</td>
+<td>It used variables from around it, and then Blood only lets you pass it straight to a function. A small struct did the job</td>
+</tr>
+<tr>
+<td>My DLL returned 0 for "all went well"</td>
+<td>Blood returns 0 when it stops on an error in there. Now 0 always means trouble, and <code>blood_last_trap_code()</code> says what</td>
+</tr>
+<tr>
+<td>A tool waited forever when started without input</td>
+<td>It was reading standard input. Now it checks <code>std.sys.Stdio.is_tty(0)</code> first</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="what-i-liked">What I liked</h2>
+<p>Here's the function I use to find the top of a Git repo. The part I like is <code>needs { Git }</code>. If I add a filesystem read without declaring it, <code>blood check</code> catches it.</p>
+<pre><code class="language-rust">pub fn top_folder(folder: str) -&gt; str needs { Git } fails { GitFailed } {
+    Git.run(folder, [&quot;rev-parse&quot;, &quot;--show-toplevel&quot;])?.trim()
+}
+</code></pre>
+<p>For testing, I can swap in a fake with <code>provide</code>. In the tests of <code>framegaps</code>, the files exist only in memory. I made git a service too, in
+<a href="https://github.com/byvfx/blood-panel/blob/main/upkeep/git.blood"><code>upkeep/git.blood</code></a>, so the tests of <code>mutant</code> run against a fake git with canned answers.</p>
+<p><strong>Failures are in the signature.</strong> <code>fails { GitFailed }</code> lists what can go wrong, and code that forgets to deal with it
+doesn't compile.</p>
+<p><strong>A package has a list of permissions,</strong> a bit like an app on your phone. <code>strays</code> can run programs, read environment
+variables and print. It can't open a file or a network connection by itself, and
+<a href="https://github.com/byvfx/blood-panel/blob/main/strays/package.blood"><code>strays/package.blood</code></a> says so.</p>
+<p><strong>Tests can try everything.</strong> Blood's <code>verify</code> package walks through every order of events, not just the ones I thought
+of. I tried it on <a href="https://github.com/byvfx/blood-panel/blob/main/publish_gate/gate.blood">a rule for AI agents</a>: their work may be published only after a person
+approved exactly that version.</p>
+<p>Why "exactly that version"? Suppose the agent makes an edit while you're still reading. If the button simply approved
+whatever is there now, <code>verify</code> finds the hole and prints the shortest way through it:</p>
+<pre><code class="language-text">Checkpoint, Read, Edit, Approve, Publish
+</code></pre>
+<p>With the version check in place there's no way through, in any of the 3,270 situations you can reach with up to five
+edits.</p>
+<h2 id="a-blood-function-inside-houdini">A Blood function inside Houdini</h2>
+<p>I was curious how much time I'd lose getting point data in and out of Houdini. I wrote
+<a href="https://github.com/byvfx/blood-panel/blob/main/houdini_dll/noise.blood">noise that moves points</a>, built it as a DLL, and called it from a Python SOP. It works
+in Houdini 21 and 22.</p>
+<p>Then I wrote the same noise in VEX and in Rust. All three give exactly the same points, down to the last bit. Here is
+how long they took for a million points with three octaves, on my 32-thread computer:</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th></th>
+<th>One core</th>
+<th>All cores</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Blood, just the function</td>
+<td>134 ms</td>
+<td>10 ms</td>
+</tr>
+<tr>
+<td>Rust, just the function</td>
+<td>142 ms</td>
+<td>15 ms</td>
+</tr>
+<tr>
+<td>The same noise in VEX, whole node</td>
+<td>2,018 ms</td>
+<td>125 ms</td>
+</tr>
+<tr>
+<td>Blood, whole node</td>
+<td></td>
+<td>21 ms</td>
+</tr>
+<tr>
+<td>VEX's own <code>noise()</code>, whole node</td>
+<td></td>
+<td>9 ms</td>
+</tr>
+</tbody>
+</table></div>
+<p>The number I found interesting was 21 ms. The function took 10 ms, so I spent about as much time moving the points back and forth as I did running the noise.</p>
+<p>For comparison, the VEX version I wrote took 125 ms. Houdini's built-in <code>noise()</code> took 9 ms and uses a different algorithm. I'd still use that for noise. For something I couldn't get out of VEX, I'd try the DLL again.</p>
+<p>I wouldn't draw much from the five milliseconds between Rust and Blood. My Rust version starts threads on every call and Blood keeps them around. This was one test on my machine. Here's <a href="https://github.com/byvfx/blood-panel/blob/main/tools/houdini/compare_in_houdini.py">the script</a> if you want to run it.</p>
+<h2 id="would-i-use-it-again">Would I use it again?</h2>
+<p>For small tools, yes. I liked the compiler messages and how little setup it took to test against a fake filesystem or a fake Git repo. I'd stick to things I can rebuild for now. Windows support is experimental and a compiler update can mean changing the code.</p>
+<p>I kept the <a href="notes.html">lab notes</a> if you're curious about the other things I ran into.</p></main></div>
+<footer class="band"><p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, an early pre-alpha language, and tested only on Windows 11. <a href="production.html#how-far-to-trust-them">How far to trust it</a>. MIT licence. <a href="https://byvfx.github.io/notes/blood-panel/">Blood in the Pipeline</a></p></footer>
+</body></html>

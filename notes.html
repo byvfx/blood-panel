@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lab notes · blood-panel</title><meta name="description" content="What I learned about Blood, git and Python while making the tools.">
+<link rel="icon" href="favicon.svg"><link rel="stylesheet" href="style.css"></head><body>
+<header class="band"><a class="brand" href="index.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c4 6 7 9 7 13a7 7 0 0 1-14 0c0-4 3-7 7-13Z"/></svg>blood-panel</a><nav aria-label="Pages"><a href="index.html">Home</a><a href="tools.html">The panel</a><a href="production.html">Use the tools</a><a href="using-blood.html">Using Blood</a><a href="model-test.html">AI test</a><a href="notes.html" aria-current=page>Lab notes</a><a href="https://github.com/byvfx/blood-panel">GitHub</a></nav></header>
+<div class="band doc"><nav class="toc" aria-label="On this page"><a href="#the-language">The language</a><a href="#testing">Testing</a><a href="#proving-a-rule">Proving a rule</a><a href="#inside-houdini">Inside Houdini</a><a href="#talking-to-agents">Talking to agents</a><a href="#reading-blender-files">Reading Blender files</a><a href="#git-and-python-surprises">Git and Python surprises</a><a href="#what-could-come-next">What could come next</a></nav><main><h1 id="lab-notes">Lab notes</h1>
+<p>These are the things I kept looking up while I was working on the tools. If your tests are passing and the same code fails on Windows, start with <a href="#testing">Testing</a>. For the Houdini DLL, skip to <a href="#inside-houdini">Inside Houdini</a>.</p>
+<h2 id="the-language">The language</h2>
+<p>From <code>framegaps</code> and <code>exrpeek</code> on Windows 11 with Blood 0.0.26 (2026-12-28)</p>
+<ul>
+<li><code>framegaps</code> compiled and passed its tests on the first try, written only from the docs.</li>
+<li>Compiler errors point at the exact spot and usually give the fix. Lint found two tests that could pass without
+  checking anything.</li>
+<li>The full native test run takes about 7 seconds, and <code>exrpeek.exe</code> is under 1 MB.</li>
+<li>Tests that use in-memory files need native builds, so on Windows they need LLVM installed.</li>
+<li>I didn't run into a compiler bug in either tool.</li>
+</ul>
+<h2 id="testing">Testing</h2>
+<p>From the repo checkers, 2026-12-29. A couple of these only showed up when I ran the tools outside the tests.</p>
+<ul>
+<li>Swapping git, the file system and other programs for fakes in tests is easy, because each is a service. I'd miss this
+  in other languages.</li>
+<li><code>std.path.is_abs</code> knows only Unix paths, even on Windows. <code>std.path.is_abs_in</code> with
+  <code>std.path.host_flavor()</code> gets it right.</li>
+<li>A command that times out on Windows raises an <code>IoError</code> of kind <code>.TimedOut</code> instead of setting <code>timed_out</code>.</li>
+<li>In-memory files use Unix paths, so my tests happily passed while both of these were broken. Tests on real folders
+  found them.</li>
+</ul>
+<h2 id="proving-a-rule">Proving a rule</h2>
+<p>From <code>publish_gate</code>, 2026-12-30:</p>
+<ul>
+<li>A proof can run the real code. Each step of the model calls the gate itself, so there's no second version of the rule
+  that could drift away from it.</li>
+<li>A counterexample reads like a bug report. Checkpoint, read, edit, approve, publish: the person approved what they had
+  read, but something newer went out.</li>
+<li>I had to prove that the answer is sometimes yes, too. A gate that refuses everything never breaks a safety rule.</li>
+<li>Trying all 3,270 situations takes under 3 seconds, compiling included.</li>
+<li>A package that only one test needs is still downloaded for the whole workspace, even to build something else.</li>
+</ul>
+<h2 id="inside-houdini">Inside Houdini</h2>
+<p>From <code>houdini_dll</code>, 2026-12-30:</p>
+<ul>
+<li>A slice in Blood is a pointer and a length on the outside, so there's no glue code to write.</li>
+<li>When something goes wrong inside the DLL, it returns 0 and Houdini lives on. My first version used 0 for success. Oops.</li>
+<li>Building for processors without AVX2 made it more than five times slower.</li>
+<li>My first Rust version was three times slower than Blood on scattered points. Rust had kept my <code>if</code>s as jumps, and the
+  processor kept guessing wrong. With a hint to stop that, the two were about level. A benchmark between two languages
+  is quickly a benchmark of one <code>if</code>.</li>
+<li><code>hou.setMaxThreads(0)</code> doesn't go back to all cores. It keeps the last limit, and for a while VEX looked 200 times
+  slower than Blood.</li>
+<li>Houdini hands back the last result if nothing changed, even with <code>cook(force=True)</code>. That made VEX look 100 times
+  faster.</li>
+</ul>
+<h2 id="talking-to-agents">Talking to agents</h2>
+<p>From the MCP server in <code>exrpeek</code>, 2026-12-30:</p>
+<ul>
+<li>Blood's <code>mcp</code> package is marked early, but it worked on Windows on the first build. It hands me one request at a time,
+  so my code keeps its own permissions and the package never touches a file.</li>
+<li>An agent doesn't know which folder a server runs in. A relative path could quietly read the wrong file, so I refuse
+  them.</li>
+<li>"This file is broken" is a good answer, not an error. Only wrong use is.</li>
+</ul>
+<h2 id="reading-blender-files">Reading Blender files</h2>
+<p>From <code>blendpeek</code>, 2026-12-30:</p>
+<ul>
+<li>A <code>.blend</code> file carries a map of its own structures, because they change with every version. The path of an image sits
+  at byte 232 in Blender 4.2 and 416 in 5.2. With the map, one parser reads both.</li>
+<li>Damaging files at random found a crash I'd never have thought of. Blood stops the program if you cut a text in the
+  middle of a character, and in a damaged name the cut can land anywhere.</li>
+<li><code>mutant</code> found tiles that were never found when you ran <code>blendpeek</code> from inside the folder. <code>std.path.parent("a.png")</code>
+  is an empty text, and listing that fails.</li>
+<li>Blender drops a texture that nothing uses when it saves. My first sample with a missing texture had none, so the test
+  proved nothing.</li>
+</ul>
+<p>From <code>blendsweep</code>, 2026-12-30:</p>
+<ul>
+<li>Going by the fields I know isn't enough to call a texture unused. Strips, scripts and add-ons keep paths in places I'd
+  never look. So it also searches every byte for the names, and that still takes under a second for 700 MB.</li>
+<li>The best test was the rude one: delete everything it calls unused, and ask Blender what's missing.</li>
+<li>The two Blender tools share a package that may read files. The path patterns were in one that may also start programs,
+  so I split them off. <code>blendsweep</code> shouldn't be able to run anything, and now its list of permissions says so.</li>
+</ul>
+<h2 id="git-and-python-surprises">Git and Python surprises</h2>
+<p>From the review of the Git tools. These are worth checking if you run them in a hook or use Python for the tests.</p>
+<ul>
+<li><code>git worktree remove</code> deletes ignored files without asking. I check for a local <code>.env</code> before removing a worktree.</li>
+<li><code>GIT_DIR</code> overrides <code>git -C</code>, so a tool started from a git hook can end up in another repo.</li>
+<li>In a partial clone, asking for a file's size downloads it. <code>GIT_NO_LAZY_FETCH</code> did nothing in git 2.43, but
+  <code>GIT_ALLOW_PROTOCOL=none</code> makes git fail instead.</li>
+<li>Python reuses its cached bytecode if a file changes within the same second and keeps its size.</li>
+</ul>
+<h2 id="what-could-come-next">What could come next</h2>
+<p>I keep the rest of my <a href="https://github.com/byvfx/blood-panel/blob/main/IDEAS.md">project ideas</a> in the repo.</p></main></div>
+<footer class="band"><p>Written in <a href="https://github.com/anomalyco/blood">Blood</a>, an early pre-alpha language, and tested only on Windows 11. <a href="production.html#how-far-to-trust-them">How far to trust it</a>. MIT licence. <a href="https://byvfx.github.io/notes/blood-panel/">Blood in the Pipeline</a></p></footer>
+</body></html>
